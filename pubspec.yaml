@@ -1,0 +1,23 @@
+name: hit_grad_android
+description: 工大研助手 Android 原型 — FlClash/prism_ui 液态玻璃与丝滑交互。
+publish_to: 'none'
+version: 1.0.0+1
+
+environment:
+  sdk: '>=3.10.0 <4.0.0'
+  flutter: '>=3.47.0'
+
+dependencies:
+  flutter:
+    sdk: flutter
+  flutter_localizations:
+    sdk: flutter
+  prism_ui:
+    path: packages/prism_ui
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+
+flutter:
+  uses-material-design: true
