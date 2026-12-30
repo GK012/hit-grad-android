@@ -1,0 +1,341 @@
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:flutter/foundation.dart';
+import 'package:path_provider/path_provider.dart';
+
+import '../data/demo_data.dart';
+import '../data/json_helpers.dart';
+import '../data/market_models.dart';
+import '../data/models.dart';
+import '../data/research_models.dart';
+
+/// 本地持久化存储（单 JSON 文件），管理会话、课表、成绩缓存、考试、待办、外观与校内通知缓存。
+class AppStore extends ChangeNotifier {
+  AppStore._();
+
+  static final AppStore instance = AppStore._();
+
+  bool initialized = false;
+  File? _file;
+
+  GradSession? session;
+  List<GradTimetable> timetables = [];
+  String activeTimetableId = '';
+  List<GradExamItem> exams = [];
+  List<GradTaskItem> tasks = [];
+  GradGradeResult? gradesCache;
+  bool privacyAccepted = false;
+  GradAppearanceConfig appearance = GradAppearanceConfig();
+  MarketAiConfig marketConfig = MarketAiConfig();
+  List<MarketIntelItem> marketItems = [];
+  MarketFeedMeta marketMeta = MarketFeedMeta();
+  List<HitJobItem> jobItems = [];
+  MarketFeedMeta jobMeta = MarketFeedMeta();
+  ResearchHubState researchHub = ResearchHubState.createDefault();
+
+  GradTimetable? get activeTimetable {
+    if (timetables.isEmpty) return null;
+    for (final t in timetables) {
+      if (t.id == activeTimetableId) return t;
+    }
+    return timetables.first;
+  }
+
+  Future<void> init() async {
+    try {
+      final dir = await getApplicationDocumentsDirectory();
+      _file = File('${dir.path}/hit_grad_store.json');
+      if (await _file!.exists()) {
+        final raw = await _file!.readAsString();
+        if (raw.trim().isNotEmpty) {
+          _loadFromJson(asMap(jsonDecode(raw)));
+        }
+      }
+    } catch (_) {
+      // 损坏的数据文件不影响首次启动
+    }
+    initialized = true;
+    notifyListeners();
+  }
+
+  void _loadFromJson(Map<String, dynamic> obj) {
+    try {
+      final s = obj['session'];
+      if (s is Map) {
+        session = GradSession.fromJson(asMap(s));
+      }
+      if (obj['timetables'] is List) {
+        timetables = (obj['timetables'] as List)
+            .map((e) => GradTimetable.fromJson(asMap(e)))
+            .toList();
+      }
+      activeTimetableId = asString(obj['activeTimetableId']);
+      if (obj['exams'] is List) {
+        exams = (obj['exams'] as List)
+            .map((e) => GradExamItem.fromJson(asMap(e)))
+            .toList();
+      }
+      if (obj['tasks'] is List) {
+        tasks = (obj['tasks'] as List)
+            .map((e) => GradTaskItem.fromJson(asMap(e)))
+            .toList();
+      }
+      if (obj['gradesCache'] is Map) {
+        gradesCache = GradGradeResult.fromJson(asMap(obj['gradesCache']));
+      }
+      privacyAccepted = asBool(obj['privacyAccepted']);
+      if (obj['appearance'] is Map) {
+        appearance = GradAppearanceConfig.fromJson(asMap(obj['appearance']));
+      }
+      if (obj['marketConfig'] is Map) {
+        marketConfig = MarketAiConfig.fromJson(asMap(obj['marketConfig']));
+      }
+      if (obj['marketItems'] is List) {
+        marketItems = (obj['marketItems'] as List)
+            .map((e) => MarketIntelItem.fromJson(asMap(e)))
+            .toList();
+      }
+      if (obj['marketMeta'] is Map) {
+        marketMeta = MarketFeedMeta.fromJson(asMap(obj['marketMeta']));
+      }
+      if (obj['jobItems'] is List) {
+        jobItems = (obj['jobItems'] as List)
+            .map((e) => HitJobItem.fromJson(asMap(e)))
+            .toList();
+      }
+      if (obj['jobMeta'] is Map) {
+        jobMeta = MarketFeedMeta.fromJson(asMap(obj['jobMeta']));
+      }
+      if (obj['researchHub'] is Map) {
+        researchHub = ResearchHubState.fromJson(asMap(obj['researchHub']));
+      }
+    } catch (_) {
+    }
+  }
+
+  Map<String, dynamic> _toJson() => {
+        'session': session?.toJson(),
+        'timetables': timetables.map((e) => e.toJson()).toList(),
+        'activeTimetableId': activeTimetableId,
+        'exams': exams.map((e) => e.toJson()).toList(),
+        'tasks': tasks.map((e) => e.toJson()).toList(),
+        'gradesCache': gradesCache?.toJson(),
+        'privacyAccepted': privacyAccepted,
+        'appearance': appearance.toJson(),
+        'marketConfig': marketConfig.toJson(),
+        'marketItems': marketItems.map((e) => e.toJson()).toList(),
+        'marketMeta': marketMeta.toJson(),
+        'jobItems': jobItems.map((e) => e.toJson()).toList(),
+        'jobMeta': jobMeta.toJson(),
+        'researchHub': researchHub.toJson(),
+      };
+
+  Future<void> _persist() async {
+    notifyListeners();
+    try {
+      if (_file == null) return;
+      await _file!.parent.create(recursive: true);
+      await _file!.writeAsString(jsonEncode(_toJson()), flush: true);
+    } catch (_) {
+    }
+  }
+
+  Future<void> saveSession(GradSession? s) async {
+    session = s;
+    await _persist();
+  }
+
+  Future<void> clearSession() async {
+    session = null;
+    await _persist();
+  }
+
+  Future<void> saveTimetables(List<GradTimetable> list) async {
+    timetables = list;
+    await _persist();
+  }
+
+  Future<void> upsertTimetable(GradTimetable tt, {bool setActive = true}) async {
+    var replaced = false;
+    for (var i = 0; i < timetables.length; i++) {
+      final existing = timetables[i];
+      if (existing.id == tt.id ||
+          (tt.termCode.isNotEmpty && existing.termCode == tt.termCode)) {
+        final manualCourses =
+            existing.courses.where((c) => c.manual).toList();
+        if (!tt.courses.any((c) => c.manual) && manualCourses.isNotEmpty) {
+          tt.courses.addAll(manualCourses);
+        }
+        tt.id = existing.id;
+        timetables[i] = tt;
+        replaced = true;
+        break;
+      }
+    }
+    if (!replaced) timetables.insert(0, tt);
+    if (setActive) activeTimetableId = tt.id;
+    await _persist();
+  }
+
+  Future<void> deleteTimetable(String id) async {
+    timetables.removeWhere((t) => t.id == id);
+    if (activeTimetableId == id) {
+      activeTimetableId = timetables.isNotEmpty ? timetables.first.id : '';
+    }
+    await _persist();
+  }
+
+  Future<void> setActiveTimetable(String id) async {
+    activeTimetableId = id;
+    await _persist();
+  }
+
+  Future<void> saveExams(List<GradExamItem> list) async {
+    exams = list;
+    await _persist();
+  }
+
+  Future<void> saveTasks(List<GradTaskItem> list) async {
+    tasks = list;
+    await _persist();
+  }
+
+  Future<void> saveGradesCache(GradGradeResult result) async {
+    gradesCache = result;
+    await _persist();
+  }
+
+  Future<void> saveAppearance(GradAppearanceConfig cfg) async {
+    appearance = cfg;
+    await _persist();
+  }
+
+  Future<void> setPrivacyAccepted(bool accepted) async {
+    privacyAccepted = accepted;
+    await _persist();
+  }
+
+  Future<void> saveMarketConfig(MarketAiConfig cfg) async {
+    marketConfig = cfg;
+    await _persist();
+  }
+
+  Future<void> saveMarketItems(List<MarketIntelItem> items) async {
+    marketItems = items;
+    await _persist();
+  }
+
+  Future<void> saveMarketMeta(MarketFeedMeta meta) async {
+    marketMeta = meta;
+    await _persist();
+  }
+
+  Future<void> saveJobItems(List<HitJobItem> items) async {
+    jobItems = items;
+    await _persist();
+  }
+
+  Future<void> saveJobMeta(MarketFeedMeta meta) async {
+    jobMeta = meta;
+    await _persist();
+  }
+
+  Future<void> saveResearchHub(ResearchHubState hub) async {
+    researchHub = hub;
+    await _persist();
+  }
+
+  /// 导出本地课表、待办、考试与外观偏好为 JSON 备份文本（不含 Cookie/学号/API Key）。
+  String exportSafeBackupJson() {
+    final payload = {
+      'schema': 'hit-grad-backup-v1',
+      'exportedAt': DateTime.now().millisecondsSinceEpoch,
+      'activeTimetableId': activeTimetableId,
+      'timetables': timetables.map((e) => e.toJson()).toList(),
+      'tasks': tasks.map((e) => e.toJson()).toList(),
+      'exams': exams.map((e) => e.toJson()).toList(),
+      'appearance': appearance.toJson(),
+      'researchHub': researchHub.toJson(),
+    };
+    return const JsonEncoder.withIndent('  ').convert(payload);
+  }
+
+  /// 从安全 JSON 备份恢复数据，返回恢复摘要。
+  Future<String> importSafeBackupJson(String rawJson) async {
+    final trimmed = rawJson.trim();
+    if (trimmed.isEmpty) throw const FormatException('备份文本为空');
+    final decoded = jsonDecode(trimmed);
+    if (decoded is! Map) throw const FormatException('JSON 格式无效');
+    final obj = asMap(decoded);
+    var ttCount = 0;
+    var taskCount = 0;
+    var examCount = 0;
+
+    if (obj['timetables'] is List) {
+      timetables = (obj['timetables'] as List)
+          .map((e) => GradTimetable.fromJson(asMap(e)))
+          .toList();
+      ttCount = timetables.length;
+    }
+    final activeId = asString(obj['activeTimetableId']).trim();
+    if (activeId.isNotEmpty) activeTimetableId = activeId;
+    if (obj['tasks'] is List) {
+      tasks = (obj['tasks'] as List)
+          .map((e) => GradTaskItem.fromJson(asMap(e)))
+          .toList();
+      taskCount = tasks.length;
+    }
+    if (obj['exams'] is List) {
+      exams = (obj['exams'] as List)
+          .map((e) => GradExamItem.fromJson(asMap(e)))
+          .toList();
+      examCount = exams.length;
+    }
+    if (obj['appearance'] is Map) {
+      appearance = GradAppearanceConfig.fromJson(asMap(obj['appearance']));
+    }
+    if (obj['researchHub'] is Map) {
+      researchHub = ResearchHubState.fromJson(asMap(obj['researchHub']));
+    }
+    await _persist();
+    return '已恢复 $ttCount 份课表、$taskCount 条待办、$examCount 场考试';
+  }
+
+  Future<void> enableDemoMode() async {
+    session = GradDemoData.createDemoSession();
+    await upsertTimetable(GradDemoData.createDemoTimetable(), setActive: true);
+    await saveGradesCache(GradDemoData.createDemoGrades());
+    if (tasks.isEmpty) tasks = GradDemoData.createDemoTasks();
+    if (exams.isEmpty) exams = GradDemoData.createDemoExams();
+    if (marketItems.isEmpty) {
+      marketItems = GradDemoData.createDemoMarketItems();
+      marketMeta = GradDemoData.createDemoMarketMeta();
+    }
+    await _persist();
+  }
+
+  /// 一键清空本应用全部本地数据并撤回隐私同意。
+  Future<void> clearAllLocalData() async {
+    session = null;
+    timetables = [];
+    activeTimetableId = '';
+    exams = [];
+    tasks = [];
+    gradesCache = null;
+    privacyAccepted = false;
+    appearance = GradAppearanceConfig();
+    marketConfig = MarketAiConfig();
+    marketItems = [];
+    marketMeta = MarketFeedMeta();
+    jobItems = [];
+    jobMeta = MarketFeedMeta();
+    notifyListeners();
+    try {
+      if (_file != null && await _file!.exists()) {
+        await _file!.delete();
+      }
+    } catch (_) {
+    }
+  }
+}

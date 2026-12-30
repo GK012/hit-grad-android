@@ -1,0 +1,356 @@
+import 'dart:io';
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:hit_grad_android/data/demo_data.dart';
+import 'package:hit_grad_android/data/market_models.dart';
+import 'package:hit_grad_android/data/models.dart';
+import 'package:hit_grad_android/data/research_models.dart';
+import 'package:hit_grad_android/services/eas_config.dart';
+import 'package:hit_grad_android/services/eas_service.dart';
+import 'package:hit_grad_android/services/feed_fetcher.dart';
+import 'package:hit_grad_android/services/market_service.dart';
+import 'package:hit_grad_android/services/people_service.dart';
+import 'package:hit_grad_android/services/smart_parser.dart';
+import 'package:hit_grad_android/services/time_utils.dart';
+
+void main() {
+  group('time utils & ICS', () {
+    test('currentWeek and dateOf follow HIT calendar', () {
+      final startMs = DateTime(2026, 8, 31).millisecondsSinceEpoch;
+      final tt = GradTimetable(startTimeMs: startMs, totalWeeks: 19);
+      expect(GradTimeUtils.currentWeek(tt, DateTime(2026, 8, 31, 9).millisecondsSinceEpoch), 1);
+      expect(GradTimeUtils.currentWeek(tt, DateTime(2026, 9, 7, 9).millisecondsSinceEpoch), 2);
+      final date = GradTimeUtils.dateOf(startMs, 2, 1);
+      expect(date.year, 2026);
+      expect(date.month, 9);
+      expect(date.day, 7);
+      final info = GradTimeUtils.resolveHitCalendar('2026-20271');
+      expect(info.startDateYmd, '2026-08-31');
+      expect(info.exactOfficial, isTrue);
+    });
+
+    test('ICS export/import roundtrip', () {
+      final tt = GradTimetable(
+        name: '测试课表',
+        startTimeMs: DateTime(2026, 8, 31).millisecondsSinceEpoch,
+        totalWeeks: 16,
+        courses: [
+          GradCourse(
+            name: '矩阵分析',
+            teacher: '张教授',
+            classroom: '正心楼 212',
+            dayOfWeek: 1,
+            beginSection: 1,
+            sectionCount: 2,
+            weeks: [1, 2, 3, 4, 5],
+          ),
+          GradCourse(
+            name: '非线性振动',
+            teacher: '王教授',
+            classroom: '致知楼 301',
+            dayOfWeek: 2,
+            beginSection: 3,
+            sectionCount: 2,
+            weeks: [1, 3, 5],
+          ),
+        ],
+      );
+      final ics = GradTimeUtils.exportToIcs(tt);
+      expect(ics.contains('BEGIN:VCALENDAR'), isTrue);
+      expect(ics.contains('SUMMARY:矩阵分析'), isTrue);
+      final imported = GradTimeUtils.importFromIcs(ics);
+      expect(imported.courses.length, 2);
+      final first = imported.courses.firstWhere((c) => c.name == '矩阵分析');
+      expect(first.weeks, [1, 2, 3, 4, 5]);
+      expect(first.dayOfWeek, 1);
+      expect(first.beginSection, 1);
+      expect(first.endSection(), 2);
+      expect(first.teacher, '张教授');
+      expect(first.classroom, '正心楼 212');
+    });
+
+    test('parseSimpleWeeks supports ranges and odd weeks', () {
+      expect(GradTimeUtils.parseSimpleWeeks('1-4,6,8-9'), [1, 2, 3, 4, 6, 8, 9]);
+      expect(GradTimeUtils.parseSimpleWeeks('1-8单', allowOddEven: true), [1, 3, 5, 7]);
+    });
+  });
+
+  group('EAS parsers', () {
+    test('parseTimetableJson extracts course from cell', () {
+      const body = '{"data":[{"JCMC":"1-2节","MON":"矩阵分析◇张教授[1-16周]正心楼212[学位必修]","TUE":""}]}';
+      final courses = GradEasService.parseTimetableJson(body);
+      expect(courses.length, 1);
+      expect(courses.first.name, '矩阵分析');
+      expect(courses.first.teacher, '张教授');
+      expect(courses.first.classroom, '正心楼212');
+      expect(courses.first.weeks, [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16]);
+      expect(courses.first.dayOfWeek, 1);
+      expect(courses.first.beginSection, 1);
+      expect(courses.first.endSection(), 2);
+    });
+
+    test('parseGradesHtml and summary', () {
+      const html = '''
+      <html><body><table>
+        <tr><th>课程名称</th><th>课程性质</th><th>学分</th><th>最终成绩</th><th>学年学期</th></tr>
+        <tr><td>矩阵分析</td><td>学位必修</td><td>3</td><td>93</td><td>2026-2027学年秋季学期</td></tr>
+        <tr><td>非线性振动</td><td>专业选修</td><td>2</td><td>85</td><td>2026-2027学年秋季学期</td></tr>
+      </table></body></html>
+      ''';
+      final items = GradEasService.parseGradesHtml(html);
+      expect(items, isNotNull);
+      expect(items!.length, 2);
+      expect(items.first.courseName, '矩阵分析');
+      expect(items.first.credit, 3);
+      expect(items.first.numericScore, 93);
+      final summary = GradEasService.computeGradeSummary(items);
+      expect(summary.totalCredits, 5);
+      expect(summary.totalCourses, 2);
+      expect(summary.weightedAvg, closeTo(89.8, 0.01));
+      expect(summary.weightedGpa, closeTo(3.88, 0.01));
+      expect(GradEasService.normalizeGradeTerm('2026-2027学年秋季学期'), '2026-20271');
+    });
+
+    test('parseWeeks handles odd/even', () {
+      expect(GradEasService.parseWeeks('1-8(单)'), [1, 3, 5, 7]);
+      expect(GradEasService.parseWeeks('2-6双,10'), [2, 4, 6, 10]);
+    });
+
+    test('GradLoginMatcher recognizes portal SPA routes, direct hosts, and auth pages', () {
+      expect(GradLoginMatcher.isPortalHome('https://i-hit-edu-cn.vpn.hit.edu.cn/portal/home'), isTrue);
+      expect(GradLoginMatcher.isPortalHome('https://i-hit-edu-cn.vpn.hit.edu.cn/portal/home/workbench'), isTrue);
+      expect(GradLoginMatcher.isPortalHome('https://i-hit-edu-cn.vpn.hit.edu.cn/'), isTrue);
+      expect(GradLoginMatcher.isPortalHome('https://i-hit-edu-cn.vpn.hit.edu.cn/portal/'), isTrue);
+      expect(GradLoginMatcher.isPortalHome('https://i.hit.edu.cn/portal/home'), isTrue);
+      expect(GradLoginMatcher.isPortalHome('https://i-hit-edu-cn.vpn.hit.edu.cn/portal/login'), isFalse);
+      expect(GradLoginMatcher.isPortalHome('https://ids-hit-edu-cn.vpn.hit.edu.cn/authserver/login'), isFalse);
+
+      expect(GradLoginMatcher.isAuthPage('https://ids-hit-edu-cn.vpn.hit.edu.cn/authserver/login?service=x'), isTrue);
+      expect(GradLoginMatcher.isAuthPage('https://ids.hit.edu.cn/authserver/reauthcheck/step'), isTrue);
+      expect(GradLoginMatcher.isAuthPage('https://i-hit-edu-cn.vpn.hit.edu.cn/portal/home'), isFalse);
+
+      expect(GradLoginMatcher.isYjsglReadyPage('https://yjsgl-hit-edu-cn.vpn.hit.edu.cn/xs/index'), isTrue);
+      expect(GradLoginMatcher.isYjsglReadyPage('https://yjsgl-hit-edu-cn.vpn.hit.edu.cn/common/casLogin'), isFalse);
+
+      expect(GradLoginMatcher.isGcourseHost('https://gcourse-hit-edu-cn.vpn.hit.edu.cn/zh/index'), isTrue);
+      expect(GradLoginMatcher.isGcourseHost('https://gcourse.hit.edu.cn/zh/index'), isTrue);
+      expect(GradLoginMatcher.isGcourseHost('https://yjsgl-hit-edu-cn.vpn.hit.edu.cn/xs/index'), isFalse);
+    });
+  });
+
+  group('smart parser', () {
+    test('parses exam notice locally', () {
+      final nowMs = DateTime(2026, 12, 14, 10).millisecondsSinceEpoch; // Monday
+      final draft = SmartScheduleParser.parseLocally(
+        '下周三晚 18:30-20:15 诚意208 非线性振动闭卷考，座位18号，可带计算器',
+        nowMs: nowMs,
+      );
+      expect(draft.kind, 'exam');
+      expect(draft.dateText, '2026-12-23');
+      expect(draft.timeText, '18:30-20:15');
+      expect(draft.location, '诚意208');
+      expect(draft.seat, '18');
+      expect(draft.note, contains('闭卷'));
+      expect(draft.note, contains('可带计算器'));
+      expect(draft.title, contains('非线性振动'));
+    });
+
+    test('parses group meeting task locally', () {
+      final nowMs = DateTime(2026, 12, 14, 10).millisecondsSinceEpoch; // Monday
+      final draft = SmartScheduleParser.parseLocally(
+        '本周五 13:45 格物504 课题组组会汇报仿真结果，准备PPT',
+        nowMs: nowMs,
+      );
+      expect(draft.kind, 'task');
+      expect(draft.category, '组会');
+      expect(draft.dateText, '2026-12-18');
+      expect(draft.timeText, '13:45');
+      expect(draft.location, '格物504');
+      expect(draft.note, contains('PPT'));
+    });
+  });
+
+  group('official feed parsers', () {
+    test('parse job list json', () {
+      const raw = '{"isSuccess":true,"module":{"data":[{"zpxxid":"123","zpxxmc":"结构工程师","dwmc":"某航天研究所","dwxz":"国有企业","dwhy":"制造业","gzdd":"北京","fbsj":"2026-12-15 10:00:00","sfgfdw":"1","sfgzwssyq":"1","sfwbqqy":"0","zpjsrq":"2027-01-01"}]}}';
+      final jobs = PublicFeedFetcher.parseHitJobZpxxJson(raw);
+      expect(jobs.length, 1);
+      expect(jobs.first.title, '结构工程师');
+      expect(jobs.first.company, '某航天研究所');
+      expect(jobs.first.isDefense, isTrue);
+      expect(jobs.first.isCentralSoe, isTrue);
+      expect(jobs.first.url, contains('id=123'));
+      expect(jobs.first.publishDate, '2026-12-15');
+    });
+
+    test('parse talk list json', () {
+      const raw = '{"isSuccess":true,"module":{"data":[{"zczphid":"88","zczphmc":"某集团专场宣讲会","dwmc":"某集团","zphrq":"2026-12-20","zphjtsj":"18:30","zphcd":"活动中心301","xqmc":"一校区"}]}}';
+      final jobs = PublicFeedFetcher.parseHitJobTalksJson(raw);
+      expect(jobs.length, 1);
+      expect(jobs.first.kind, 'talk');
+      expect(jobs.first.venue, '活动中心301');
+      expect(jobs.first.summary, contains('活动中心301'));
+    });
+
+    test('classify notice categories and routine folding', () {
+      expect(
+        PublicFeedFetcher.classifyOfficialNotice('关于正心楼考试期间封楼的通知', builtinPublicSources[0]),
+        'urgent',
+      );
+      expect(
+        PublicFeedFetcher.classifyOfficialNotice('关于开展硕士博士学位论文答辩的通知', builtinPublicSources[0]),
+        'grad',
+      );
+      expect(
+        PublicFeedFetcher.classifyOfficialNotice('某某学院心理辅导站预约安排值班表', builtinPublicSources[0]),
+        'routine',
+      );
+    });
+
+    test('search keywords and date snippets', () {
+      final kws = PublicFeedFetcher.extractSearchKeywords('正心楼考研封楼');
+      expect(kws, contains('正心楼'));
+      expect(kws, contains('封楼'));
+      expect(kws, contains('考研'));
+      final snippet = PublicFeedFetcher.extractRelevantSnippet(
+        '这是一段很长的通知正文，用于说明正心楼将在本周末进行封闭管理，请同学们提前带走个人物品并合理安排自习地点。',
+        ['正心楼', '封楼'],
+        30,
+      );
+      expect(snippet.contains('正心楼'), isTrue);
+    });
+
+    test('extract article body from html', () {
+      const html = '<html><head><title>测试通知 | 今日哈工大</title></head><body><div class="article-content"><p>各位研究生：</p><p>正心楼将于周五晚封闭管理，请提前带走物品。</p></div></body></html>';
+      final res = PublicFeedFetcher.extractArticleBodyFromHtml(html, 'https://today.hit.edu.cn/article/2026/12/15/123');
+      expect(res.publishedAt, '2026-12-15');
+      expect(res.plainText, contains('正心楼将于周五晚封闭管理'));
+      expect(res.title, contains('测试通知'));
+    });
+
+    test('parse rss xml', () {
+      const xml = '<rss><channel><item><title>测试 RSS 通知</title><link>https://example.com/a</link><description>正文摘要</description><pubDate>2026-12-15</pubDate></item></channel></rss>';
+      final items = PublicFeedFetcher.parseRssOrAtomXml(xml, '自定义源', 'campus');
+      expect(items.length, 1);
+      expect(items.first.title, '测试 RSS 通知');
+      expect(items.first.publishedAt, '2026-12-15');
+    });
+  });
+
+  group('market service', () {
+    test('parse AI feed json and merge favorites', () {
+      const raw = '```json\n{"digestSummary":"今日要事","items":[{"category":"urgent","title":"正心楼封楼通知","summary":"周五晚封闭","highlights":["🏢 正心楼"],"sourceName":"今日哈工大","publishedAt":"2026-12-15","heatScore":95}]}\n```';
+      final parsed = MarketIntelService.parseFeedJson(raw);
+      expect(parsed.digestSummary, '今日要事');
+      expect(parsed.items.length, 1);
+      expect(parsed.items.first.category, 'urgent');
+      expect(parsed.items.first.highlights, ['🏢 正心楼']);
+
+      final existing = [
+        MarketIntelItem(title: '正心楼封楼通知', favorite: true),
+        MarketIntelItem(title: '旧通知'),
+      ];
+      final merged = MarketIntelService.mergeIntelItems(existing, parsed.items);
+      expect(merged.length, 2);
+      expect(merged.first.favorite, isTrue);
+    });
+
+    test('watch keywords and category normalization', () {
+      final item = MarketIntelItem(title: '正心楼封楼通知', summary: '涉及硕博研究生');
+      expect(MarketIntelService.matchWatchKeywords(item, ['封楼', '答辩']), ['封楼']);
+      expect(MarketIntelService.normalizeCategory('封楼紧急'), 'urgent');
+      expect(MarketIntelService.parseKeywordsInput('封楼, 答辩；答辩\n奖学金'), ['封楼', '答辩', '奖学金']);
+    });
+  });
+
+  group('models & demo data', () {
+    test('JSON roundtrip', () {
+      final tt = GradTimetable(
+        name: '2026秋',
+        termCode: '2026-20271',
+        startTimeMs: DateTime(2026, 8, 31).millisecondsSinceEpoch,
+        courses: [
+          GradCourse(name: '矩阵分析', classroom: '正心212', weeks: [1, 2, 3], colorIndex: 2),
+        ],
+      );
+      final restored = GradTimetable.fromJson(tt.toJson());
+      expect(restored.name, tt.name);
+      expect(restored.courses.length, 1);
+      expect(restored.courses.first.weeks, [1, 2, 3]);
+      expect(restored.courses.first.colorIndex, 2);
+    });
+
+    test('demo data is complete and offline', () {
+      final tt = GradDemoData.createDemoTimetable();
+      expect(tt.courses.length, 8);
+      expect(tt.name, contains('示例'));
+      final grades = GradDemoData.createDemoGrades();
+      expect(grades.items.length, 5);
+      final session = GradDemoData.createDemoSession();
+      expect(session.isLoggedIn(), isTrue);
+      expect(session.hasGcourseSession(), isTrue);
+      expect(builtinPublicSources.length, 71);
+      expect(builtinPublicSources.where((s) => s.defaultEnabled).length, greaterThan(5));
+    });
+  });
+
+  group('v1.4.1 research hub, people search & store compliance', () {
+    test('ResearchHubState tracks, milestones, JSON roundtrip and Markdown export', () {
+      final hub = ResearchHubState.createDefault(track: 'phd_special');
+      expect(hub.track, 'phd_special');
+      expect(hub.trackTitle, contains('卓工'));
+      expect(hub.milestones, isNotEmpty);
+      hub.milestones.first.completed = true;
+      hub.outputs.add(ResearchOutputItem()
+        ..id = 'out_1'
+        ..kind = 'paper'
+        ..title = '非线性振动自适应控制'
+        ..venue = 'Mechanical Systems and Signal Processing'
+        ..stage = 'submitted');
+      hub.practiceLogs.add(PracticeLogItem()
+        ..id = 'prac_1'
+        ..dateText = '2026-12-30'
+        ..company = '航天某院所'
+        ..summary = '完成振动台联调测试'
+        ..expenseYuan = 320.5);
+
+      final restored = ResearchHubState.fromJson(hub.toJson());
+      expect(restored.track, 'phd_special');
+      expect(restored.milestones.first.completed, isTrue);
+      expect(restored.outputs.length, 1);
+      expect(restored.outputs.first.title, '非线性振动自适应控制');
+
+      final md = ResearchHubState.exportPracticeMarkdown(restored.practiceLogs, restored.baseName);
+      expect(md, contains('航天某院所'));
+      expect(md, contains('320.50'));
+    });
+
+    test('HitPeopleService decodes reversed emails and parses public search results', () {
+      expect(
+        HitPeopleService.decodeReversedEmail('nc.ude.tih@gnahz'),
+        'zhang@hit.edu.cn',
+      );
+      const rawJson =
+          '{"rows":[{"name":"张三","department":"机电工程学院","title":"教授 / 博士生导师","email":"nc.ude.tih@nasgnahz","url":"https://homepage.hit.edu.cn/zhangsan","research":"智能制造与机器人"}]}';
+      final people = HitPeopleService.parseSearchResponse(rawJson);
+      expect(people.length, 1);
+      expect(people.first.name, '张三');
+      expect(people.first.email, 'zhangsan@hit.edu.cn');
+      expect(people.first.department, '机电工程学院');
+    });
+
+    test('compliance: no third-party payment deep links and privacyAccepted gates campus fetch', () {
+      final libDir = Directory('lib');
+      expect(libDir.existsSync(), isTrue);
+      for (final entity in libDir.listSync(recursive: true)) {
+        if (entity is File && entity.path.endsWith('.dart')) {
+          final content = entity.readAsStringSync();
+          expect(content.contains('alipays://'), isFalse, reason: 'Found alipays:// in ${entity.path}');
+          expect(content.contains('weixin://'), isFalse, reason: 'Found weixin:// in ${entity.path}');
+        }
+      }
+      final campusCode = File('lib/pages/campus_page.dart').readAsStringSync();
+      expect(campusCode.contains('store.privacyAccepted'), isTrue);
+    });
+  });
+}

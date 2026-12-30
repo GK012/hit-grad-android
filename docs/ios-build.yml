@@ -1,0 +1,31 @@
+name: Build iOS Unsigned IPA (macOS)
+
+on:
+  workflow_dispatch:
+
+jobs:
+  build-ios:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+      - name: Ensure iOS platform scaffolding
+        run: |
+          if [ ! -d "ios" ]; then
+            flutter create --platforms=ios --org com.gongz --project-name hit_grad_android .
+          fi
+      - name: Build unsigned iOS Release bundle
+        run: |
+          flutter pub get
+          flutter build ios --release --no-codesign
+      - name: Package Payload into unsigned IPA
+        run: |
+          mkdir -p Payload
+          cp -r build/ios/iphoneos/Runner.app Payload/
+          zip -r HIT_Grad-ios-unsigned.ipa Payload
+      - uses: actions/upload-artifact@v4
+        with:
+          name: HIT_Grad-ios-unsigned-ipa
+          path: HIT_Grad-ios-unsigned.ipa

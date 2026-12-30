@@ -21,6 +21,15 @@ subprojects {
     project.evaluationDependsOn(":app")
 }
 
+// Work around AGP lint crash on plugin modules with the local JDK (NoSuchMethodError in JavaDocParser).
+subprojects {
+    tasks.configureEach {
+        if (name.startsWith("lintVital") || name == "lint" || name.startsWith("lintAnalyze")) {
+            enabled = false
+        }
+    }
+}
+
 tasks.register<Delete>("clean") {
     delete(rootProject.layout.buildDirectory)
 }

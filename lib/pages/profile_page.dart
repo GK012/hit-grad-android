@@ -1,184 +1,226 @@
+import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:prism_ui/icons/icons.dart';
 import 'package:prism_ui/prism_ui.dart';
 
-import '../data/sample_data.dart';
+import '../data/models.dart';
 import '../icons/app_glyphs.dart';
+import '../services/calendar_service.dart';
+import '../services/campus_map.dart';
+import '../services/storage.dart';
+import '../services/time_utils.dart';
 import '../theme.dart';
 import '../widgets/common.dart';
+import '../widgets/import_export_sheet.dart';
+import 'about_page.dart';
+import 'privacy_policy_page.dart';
 
-class ProfilePage extends StatelessWidget {
+class ProfilePage extends StatefulWidget {
   const ProfilePage({super.key});
+
+  @override
+  State<ProfilePage> createState() => _ProfilePageState();
+}
+
+class _ProfilePageState extends State<ProfilePage> {
+  bool _calendarSyncing = false;
+
+  Future<void> _syncCalendar(GradTimetable? tt) async {
+    if (_calendarSyncing) return;
+    if (tt == null) {
+      showHitToast(context, '请先导入或添加课表', level: BannerLevel.warning);
+      return;
+    }
+    setState(() => _calendarSyncing = true);
+    final res = await GradCalendarService.syncTimetable(tt);
+    if (!mounted) return;
+    setState(() => _calendarSyncing = false);
+    showHitToast(
+      context,
+      res.message,
+      level: res.success ? BannerLevel.success : BannerLevel.warning,
+    );
+  }
+
+  void _exportIcs(GradTimetable? tt) {
+    if (tt == null) {
+      showHitToast(context, '请先导入或添加课表', level: BannerLevel.warning);
+      return;
+    }
+    try {
+      final ics = GradTimeUtils.exportToIcs(tt);
+      Clipboard.setData(ClipboardData(text: ics));
+      showHitToast(context, '已复制 ICS 日历文本到剪贴板', level: BannerLevel.success);
+    } catch (_) {
+      showHitToast(context, '复制 ICS 失败', level: BannerLevel.error);
+    }
+  }
+
+  void _exportJson() {
+    try {
+      final json = AppStore.instance.exportSafeBackupJson();
+      Clipboard.setData(ClipboardData(text: json));
+      showHitToast(context, '已复制安全 JSON 备份（不含密码/Cookie/API Key）', level: BannerLevel.success);
+    } catch (_) {
+      showHitToast(context, '导出 JSON 备份失败', level: BannerLevel.error);
+    }
+  }
+
+  Future<void> _logout() async {
+    final store = AppStore.instance;
+    final wasDemo = store.session?.demoMode == true;
+    await store.clearSession();
+    if (!wasDemo) {
+      await NativeBridge.clearAllCookies();
+    }
+    if (mounted) {
+      showHitToast(context, wasDemo ? '已退出本地示例模式' : '已退出当前研究生教务账号', level: BannerLevel.info);
+    }
+  }
+
+  Future<void> _changeStartDate(GradTimetable tt) async {
+    final controller = TextEditingController(text: GradTimeUtils.formatDateYMD(tt.startTimeMs));
+    final picked = await showSheet<DateTime>(
+      context: context,
+      builder: (sheetContext) {
+        final colorScheme = sheetContext.colorScheme;
+        return SafeArea(
+          top: false,
+          bottom: false,
+          child: Padding(
+            padding: EdgeInsets.fromLTRB(20, 10, 20, 28 + MediaQuery.viewInsetsOf(sheetContext).bottom),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const HitSheetGrabber(),
+                const SizedBox(height: 14),
+                Text(
+                  '调整第一教学周周一',
+                  style: AppTextStyle.title3
+                      .of(sheetContext, emphasized: true)
+                      .copyWith(color: colorScheme.onSurface),
+                ),
+                const SizedBox(height: 6),
+                Text(
+                  '格式：YYYY-MM-DD，自动归一到所在周的周一',
+                  style: AppTextStyle.caption1
+                      .of(sheetContext)
+                      .copyWith(color: colorScheme.onSurfaceVariant),
+                ),
+                const SizedBox(height: 12),
+                HitTextField(controller: controller, hintText: '如 2026-08-31'),
+                const SizedBox(height: 12),
+                Row(
+                  children: [
+                    OutlinedButton(
+                      onPressed: () => Navigator.of(sheetContext).maybePop(),
+                      child: const Text('取消'),
+                    ),
+                    const Spacer(),
+                    FilledButton(
+                      onPressed: () {
+                        final parts = controller.text.trim().split('-');
+                        if (parts.length == 3) {
+                          final y = int.tryParse(parts[0]);
+                          final m = int.tryParse(parts[1]);
+                          final d = int.tryParse(parts[2]);
+                          if (y != null && m != null && d != null) {
+                            Navigator.of(sheetContext).pop(DateTime(y, m, d));
+                            return;
+                          }
+                        }
+                        Navigator.of(sheetContext).pop(null);
+                      },
+                      child: const Text('确定'),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        );
+      },
+    );
+    controller.dispose();
+    if (picked == null || !mounted) return;
+    final store = AppStore.instance;
+    final current = store.activeTimetable;
+    if (current == null) return;
+    current.startTimeMs = GradTimeUtils.mondayMsOf(picked.millisecondsSinceEpoch);
+    await store.upsertTimetable(current);
+    if (mounted) showHitToast(context, '已调整开学日期', level: BannerLevel.success);
+  }
 
   @override
   Widget build(BuildContext context) {
     final colorScheme = context.colorScheme;
     final settings = SettingsScope.of(context);
+    final store = AppStore.instance;
     final topInset = MediaQuery.paddingOf(context).top + pageToolbarHeight;
 
-    return PrismScaffold(
-      bar: hitAppBar(
-        context,
-        title: '我的',
-        actions: [
-          IconButton(
-            tooltip: '通知横幅',
-            onPressed: () {
-              BannerHost.maybeOf(context)?.show(
-                '工大研助手 · FlClash 交互原型已就绪',
-                level: BannerLevel.success,
-              );
-            },
-            icon: const GlyphIcon(AppGlyphs.sparkle),
+    return ListenableBuilder(
+      listenable: store,
+      builder: (context, _) {
+        final session = store.session;
+        final loggedIn = session != null && session.isLoggedIn();
+        final demo = session?.demoMode == true;
+        final appearance = store.appearance;
+        final tt = store.activeTimetable;
+        final timetables = store.timetables;
+
+        return PrismScaffold(
+          bar: hitAppBar(
+            context,
+            title: '我的',
+            actions: [
+              IconButton(
+                tooltip: '提示',
+                onPressed: () => showHitToast(context, '工大研助手 · 本地数据优先', level: BannerLevel.info),
+                icon: const GlyphIcon(AppGlyphs.sparkle),
+              ),
+            ],
           ),
-        ],
-      ),
-      body: ListView(
-        padding: EdgeInsets.fromLTRB(16, topInset + 4, 16, 132),
-        children: [
-          // 个人资料卡
-          HitCard(
-            padding: const EdgeInsets.all(18),
-            child: Row(
-              children: [
-                DecoratedBox(
-                  decoration: ShapeDecoration(
-                    color: colorScheme.primary,
-                    shape: AppShape.all(24),
-                  ),
-                  child: SizedBox.square(
-                    dimension: 56,
-                    child: Center(
+          body: ListView(
+            padding: EdgeInsets.fromLTRB(16, topInset + 4, 16, 132),
+            children: [
+              // 个人资料卡
+              HitCard(
+                padding: const EdgeInsets.all(18),
+                child: Row(
+                  children: [
+                    Container(
+                      width: 56,
+                      height: 56,
+                      alignment: Alignment.center,
+                      decoration: BoxDecoration(color: colorScheme.primary, shape: BoxShape.circle),
                       child: Text(
-                        '研',
+                        session?.studentName.isNotEmpty == true
+                            ? session!.studentName.substring(0, 1)
+                            : '研',
                         style: AppTextStyle.title2
                             .of(context, emphasized: true)
                             .copyWith(color: colorScheme.onPrimary),
                       ),
                     ),
-                  ),
-                ),
-                const SizedBox(width: 14),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        '哈工大研究生',
-                        style: AppTextStyle.title2
-                            .of(context, emphasized: true)
-                            .copyWith(color: colorScheme.onSurface),
-                      ),
-                      const SizedBox(height: 3),
-                      Text(
-                        '力学专业 · 硕士研究生',
-                        style: AppTextStyle.footnote
-                            .of(context)
-                            .copyWith(color: colorScheme.onSurfaceVariant),
-                      ),
-                    ],
-                  ),
-                ),
-                const HitTag(label: '本地示例', color: hitTeal),
-              ],
-            ),
-          ),
-
-          const SectionHeader(
-            title: '外观',
-            subtitle: '纯色白天 / 夜间模式 + 液态玻璃与 FlClash 交互',
-          ),
-          HitCard(
-            padding: const EdgeInsets.fromLTRB(16, 14, 16, 16),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(
-                  children: [
-                    GlyphIcon(
-                      AppGlyphs.sun,
-                      size: 19,
-                      color: colorScheme.primary,
-                    ),
-                    const SizedBox(width: 8),
-                    Text(
-                      '主题模式',
-                      style: AppTextStyle.subheadline
-                          .of(context, emphasized: true)
-                          .copyWith(color: colorScheme.onSurface),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 10),
-                Center(
-                  child: SegmentedControl<ThemeMode>(
-                    segments: const [
-                      (ThemeMode.system, '跟随系统'),
-                      (ThemeMode.light, '白天'),
-                      (ThemeMode.dark, '夜间'),
-                    ],
-                    value: settings.themeMode,
-                    onChanged: settings.setThemeMode,
-                  ),
-                ),
-                const SizedBox(height: 16),
-                HitDivider(
-                ),
-                const SizedBox(height: 16),
-                Row(
-                  children: [
-                    GlyphIcon(
-                      AppGlyphs.palette,
-                      size: 19,
-                      color: colorScheme.primary,
-                    ),
-                    const SizedBox(width: 8),
-                    Text(
-                      '色彩风格',
-                      style: AppTextStyle.subheadline
-                          .of(context, emphasized: true)
-                          .copyWith(color: colorScheme.onSurface),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 10),
-                Center(
-                  child: SegmentedControl<ColorStyle>(
-                    segments: const [
-                      (ColorStyle.vivid, '鲜明'),
-                      (ColorStyle.tinted, '淡彩'),
-                      (ColorStyle.soft, '柔和'),
-                      (ColorStyle.monochrome, '极简'),
-                    ],
-                    value: settings.colorStyle,
-                    onChanged: settings.setColorStyle,
-                  ),
-                ),
-                const SizedBox(height: 16),
-                HitDivider(
-                ),
-                const SizedBox(height: 12),
-                Row(
-                  children: [
-                    GlyphIcon(
-                      AppGlyphs.liquidGlass,
-                      size: 19,
-                      color: colorScheme.primary,
-                    ),
-                    const SizedBox(width: 8),
+                    const SizedBox(width: 14),
                     Expanded(
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
                           Text(
-                            '液态玻璃',
-                            style: AppTextStyle.subheadline
+                            loggedIn
+                                ? (session.studentName.isNotEmpty ? session.studentName : '本部研究生')
+                                : '哈工大研究生',
+                            style: AppTextStyle.title2
                                 .of(context, emphasized: true)
                                 .copyWith(color: colorScheme.onSurface),
                           ),
-                          const SizedBox(height: 2),
+                          const SizedBox(height: 3),
                           Text(
-                            'prism_ui 实时折射 shader、雾化与光晕',
+                            loggedIn
+                                ? '学号：${session.studentId.isNotEmpty ? session.studentId : '已连接'} · 哈尔滨工业大学（本部）'
+                                : '未登录教务 · 可在工作台登录或体验示例数据',
                             style: AppTextStyle.footnote
                                 .of(context)
                                 .copyWith(color: colorScheme.onSurfaceVariant),
@@ -186,196 +228,414 @@ class ProfilePage extends StatelessWidget {
                         ],
                       ),
                     ),
-                    Switch(
-                      value: settings.liquidGlass,
-                      onChanged: settings.setLiquidGlass,
+                    HitTag(
+                      label: demo ? '本地示例' : (loggedIn ? '已登录' : '本地模式'),
+                      color: demo ? hitTeal : (loggedIn ? hitGreen : colorScheme.onSurfaceVariant),
                     ),
                   ],
                 ),
-              ],
-            ),
-          ),
+              ),
 
-          const SectionHeader(title: '交互实验室'),
-          HitCard(
-            padding: const EdgeInsets.symmetric(vertical: 4),
-            child: Column(
-              children: [
-                _SettingRow(
-                  icon: AppGlyphs.sparkle,
-                  title: '发送顶部液态玻璃横幅',
-                  subtitle: 'prism_ui BannerHost · 弹簧滑入',
-                  onTap: () {
-                    BannerHost.maybeOf(context)?.show(
-                      '液态玻璃横幅：操作成功',
-                      level: BannerLevel.success,
-                    );
-                  },
-                ),
-                _SettingDivider(),
-                _SettingRow(
-                  icon: AppGlyphs.info,
-                  title: '打开液态玻璃弹窗',
-                  subtitle: 'showFloatingDialog · 弹性按压与光效',
-                  onTap: () {
-                    showFloatingDialog<void>(
-                      context: context,
-                      child: AlertDialog(
-                        title: '液态玻璃弹窗',
-                        actions: [
-                          TextButton(
-                            onPressed: () => Navigator.of(context).maybePop(),
-                            child: const Text('好的'),
+              const SectionHeader(
+                title: '外观',
+                subtitle: '纯色白天 / 夜间模式 + 液态玻璃 + 课表样式',
+              ),
+              HitCard(
+                padding: const EdgeInsets.fromLTRB(16, 14, 16, 16),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        GlyphIcon(AppGlyphs.sun, size: 19, color: colorScheme.primary),
+                        const SizedBox(width: 8),
+                        Text(
+                          '外观主题',
+                          style: AppTextStyle.subheadline
+                              .of(context, emphasized: true)
+                              .copyWith(color: colorScheme.onSurface),
+                        ),
+                        const Spacer(),
+                        Text(
+                          appearance.themeMode == 'dark' ? '夜间模式' : '白天模式',
+                          style: AppTextStyle.caption1
+                              .of(context, emphasized: true)
+                              .copyWith(color: colorScheme.primary),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 10),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: _PillToggle(
+                            label: '☀️ 白天模式',
+                            active: settings.themeMode == ThemeMode.light,
+                            onTap: () => settings.setThemeMode(ThemeMode.light),
                           ),
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: _PillToggle(
+                            label: '🌙 夜间模式',
+                            active: settings.themeMode == ThemeMode.dark,
+                            onTap: () => settings.setThemeMode(ThemeMode.dark),
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 16),
+                    const HitDivider(),
+                    const SizedBox(height: 14),
+                    Row(
+                      children: [
+                        GlyphIcon(AppGlyphs.palette, size: 19, color: colorScheme.primary),
+                        const SizedBox(width: 8),
+                        Text(
+                          '色彩风格',
+                          style: AppTextStyle.subheadline
+                              .of(context, emphasized: true)
+                              .copyWith(color: colorScheme.onSurface),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 10),
+                    Center(
+                      child: SegmentedControl<ColorStyle>(
+                        segments: const [
+                          (ColorStyle.vivid, '鲜明'),
+                          (ColorStyle.tinted, '淡彩'),
+                          (ColorStyle.soft, '柔和'),
+                          (ColorStyle.monochrome, '极简'),
                         ],
-                        child: const Text(
-                          '这是 prism_ui 的原生玻璃弹窗：带背景模糊、边缘折射、弹性拖拽和触摸高光。',
-                        ),
+                        value: settings.colorStyle,
+                        onChanged: settings.setColorStyle,
                       ),
-                    );
-                  },
-                ),
-                _SettingDivider(),
-                _SettingRow(
-                  icon: AppGlyphs.liquidGlass,
-                  title: '打开底部停靠弹层',
-                  subtitle: 'showSheet · 多档位停靠与甩动关闭',
-                  onTap: () {
-                    showSheet<void>(
-                      context: context,
-                      builder: (sheetContext) {
-                        final cs = sheetContext.colorScheme;
-                        return SafeArea(
-                          top: false,
-                          bottom: false,
-                          child: Padding(
-                            padding: const EdgeInsets.fromLTRB(20, 10, 20, 28),
-                            child: Column(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                Container(
-                                  width: 36,
-                                  height: 5,
-                                  decoration: ShapeDecoration(
-                                    color: cs.onSurface.withValues(alpha: 0.18),
-                                    shape: AppShape.all(999),
-                                  ),
-                                ),
-                                const SizedBox(height: 20),
-                                Text(
-                                  '底部停靠弹层',
-                                  style: AppTextStyle.title2
-                                      .of(sheetContext, emphasized: true)
-                                      .copyWith(color: cs.onSurface),
-                                ),
-                                const SizedBox(height: 8),
-                                Text(
-                                  '往下拖或点击空白处关闭，试试 iOS 27 风格的弹簧回弹。',
-                                  textAlign: TextAlign.center,
-                                  style: AppTextStyle.subheadline
-                                      .of(sheetContext)
-                                      .copyWith(color: cs.onSurfaceVariant),
-                                ),
-                                const SizedBox(height: 20),
-                                FilledButton(
-                                  onPressed: () =>
-                                      Navigator.of(sheetContext).maybePop(),
-                                  child: const Text('关闭'),
-                                ),
-                              ],
-                            ),
+                    ),
+                    const SizedBox(height: 16),
+                    const HitDivider(),
+                    const SizedBox(height: 12),
+                    Row(
+                      children: [
+                        GlyphIcon(AppGlyphs.liquidGlass, size: 19, color: colorScheme.primary),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                '液态玻璃',
+                                style: AppTextStyle.subheadline
+                                    .of(context, emphasized: true)
+                                    .copyWith(color: colorScheme.onSurface),
+                              ),
+                              const SizedBox(height: 2),
+                              Text(
+                                'prism_ui 实时折射 shader、雾化与光晕',
+                                style: AppTextStyle.footnote
+                                    .of(context)
+                                    .copyWith(color: colorScheme.onSurfaceVariant),
+                              ),
+                            ],
                           ),
-                        );
-                      },
-                    );
-                  },
+                        ),
+                        Switch(
+                          value: settings.liquidGlass,
+                          onChanged: settings.setLiquidGlass,
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 12),
+                    const HitDivider(),
+                    const SizedBox(height: 14),
+                    Text(
+                      '课表样式',
+                      style: AppTextStyle.caption1
+                          .of(context)
+                          .copyWith(color: colorScheme.onSurfaceVariant),
+                    ),
+                    const SizedBox(height: 8),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: _PillToggle(
+                            label: '胶囊玻璃',
+                            active: appearance.timetableStyle == 'capsule',
+                            onTap: () => store.saveAppearance(appearance.copyWith(timetableStyle: 'capsule')),
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: _PillToggle(
+                            label: '经典网格',
+                            active: appearance.timetableStyle == 'classic',
+                            onTap: () => store.saveAppearance(appearance.copyWith(timetableStyle: 'classic')),
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 10),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: _PillToggle(
+                            label: '柔和玻璃色板',
+                            active: appearance.paletteStyle == 'pastel',
+                            onTap: () => store.saveAppearance(appearance.copyWith(paletteStyle: 'pastel')),
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: _PillToggle(
+                            label: '经典饱和色板',
+                            active: appearance.paletteStyle == 'vivid',
+                            onTap: () => store.saveAppearance(appearance.copyWith(paletteStyle: 'vivid')),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ],
                 ),
-              ],
-            ),
-          ),
+              ),
 
-          const SectionHeader(title: '关于'),
-          HitCard(
-            padding: const EdgeInsets.symmetric(vertical: 4),
-            child: Column(
-              children: [
-                _SettingRow(
-                  icon: AppGlyphs.info,
-                  title: '关于工大研助手',
-                  subtitle: 'Android 交互原型 v1.0.0',
-                  onTap: () => showFloatingDialog<void>(
-                    context: context,
-                    child: AlertDialog(
-                      title: '工大研助手 · Android 原型',
-                      actions: [
-                        TextButton(
-                          onPressed: () => Navigator.of(context).maybePop(),
-                          child: const Text('知道了'),
+              const SectionHeader(
+                title: '课表同步与备份',
+                subtitle: '系统日历 / ICS / JSON 安全备份 / 校历校准',
+              ),
+              HitCard(
+                padding: const EdgeInsets.symmetric(vertical: 4),
+                child: Column(
+                  children: [
+                    _ActionRow(
+                      title: _calendarSyncing ? '正在同步到手机系统日历…' : '同步当前课表到手机系统日历',
+                      subtitle: '写入手机系统日历并设置课前 15 分钟提醒',
+                      onTap: () => _syncCalendar(tt),
+                    ),
+                    const HitDivider(indent: 14),
+                    _ActionRow(
+                      title: '导出标准 ICS 日历文本',
+                      subtitle: '复制到剪贴板，可导入任意日历应用',
+                      onTap: () => _exportIcs(tt),
+                    ),
+                    const HitDivider(indent: 14),
+                    _ActionRow(
+                      title: '导入 ICS 课表文本',
+                      subtitle: '粘贴标准 .ics 日历文本一键生成课表',
+                      onTap: () => showImportTextSheet(context, mode: 'ics'),
+                    ),
+                    const HitDivider(indent: 14),
+                    _ActionRow(
+                      title: '导出安全 JSON 备份',
+                      subtitle: '备份全部课表/待办/考试/外观（不含账号凭据）',
+                      onTap: _exportJson,
+                    ),
+                    const HitDivider(indent: 14),
+                    _ActionRow(
+                      title: '从 JSON 备份恢复数据',
+                      subtitle: '粘贴此前导出的 JSON 备份文本一键还原',
+                      onTap: () => showImportTextSheet(context, mode: 'json'),
+                    ),
+                    if (tt != null && tt.termCode.isNotEmpty) ...[
+                      const HitDivider(indent: 14),
+                      _ActionRow(
+                        title: '按哈工大官方校历一键校准当前课表',
+                        subtitle: GradTimeUtils.resolveHitCalendar(tt.termCode).calendarLabel,
+                        onTap: () async {
+                          final info = GradTimeUtils.resolveHitCalendar(tt.termCode);
+                          tt.startTimeMs = GradTimeUtils.defaultTermStartMs(tt.termCode);
+                          if (tt.totalWeeks < info.totalWeeks) tt.totalWeeks = info.totalWeeks;
+                          await store.upsertTimetable(tt);
+                          if (context.mounted) {
+                            showHitToast(context, '已对齐哈工大校历：第一周周一 ${info.startDateYmd}',
+                                level: BannerLevel.success);
+                          }
+                        },
+                      ),
+                    ],
+                    const HitDivider(indent: 14),
+                    _ActionRow(
+                      title: '调整当前课表开学日期',
+                      subtitle: tt != null
+                          ? '当前第一周周一：${GradTimeUtils.formatFullDateCn(tt.startTimeMs)} · 作息已对齐下午13:45/晚18:30'
+                          : '暂无课表',
+                      onTap: () {
+                        if (tt == null) {
+                          showHitToast(context, '暂无课表', level: BannerLevel.warning);
+                        } else {
+                          _changeStartDate(tt);
+                        }
+                      },
+                    ),
+                  ],
+                ),
+              ),
+
+              SectionHeader(title: '已保存课表（${timetables.length}）'),
+              if (timetables.isEmpty)
+                HitCard(
+                  padding: const EdgeInsets.all(16),
+                  child: Text(
+                    '暂无本地课表，可在工作台导入教务课表、导入 ICS 或手动添加课程',
+                    style: AppTextStyle.footnote
+                        .of(context)
+                        .copyWith(color: colorScheme.onSurfaceVariant, height: 1.5),
+                  ),
+                )
+              else
+                HitCard(
+                  padding: const EdgeInsets.symmetric(vertical: 4),
+                  child: Column(
+                    children: [
+                      for (var i = 0; i < timetables.length; i++) ...[
+                        if (i > 0) const HitDivider(indent: 14),
+                        PressSurface(
+                          fill: const Color(0x00000000),
+                          shape: AppShape.all(16),
+                          onPressed: () async {
+                            await store.setActiveTimetable(timetables[i].id);
+                            if (context.mounted) {
+                              showHitToast(context, '已切换至：${timetables[i].name}', level: BannerLevel.success);
+                            }
+                          },
+                          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+                          child: Row(
+                            children: [
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Row(
+                                      children: [
+                                        Flexible(
+                                          child: Text(
+                                            timetables[i].name,
+                                            maxLines: 1,
+                                            overflow: TextOverflow.ellipsis,
+                                            style: AppTextStyle.subheadline
+                                                .of(context, emphasized: true)
+                                                .copyWith(color: colorScheme.onSurface),
+                                          ),
+                                        ),
+                                        if (tt?.id == timetables[i].id) ...[
+                                          const SizedBox(width: 6),
+                                          HitTag(label: '当前', color: colorScheme.primary),
+                                        ],
+                                      ],
+                                    ),
+                                    const SizedBox(height: 3),
+                                    Text(
+                                      '${timetables[i].courses.length} 条课程 · 开学 ${GradTimeUtils.formatDateYMD(timetables[i].startTimeMs)}',
+                                      style: AppTextStyle.caption1
+                                          .of(context)
+                                          .copyWith(color: colorScheme.onSurfaceVariant),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                              TextButton(
+                                onPressed: () async {
+                                  final ok = await showHitConfirm(
+                                    context,
+                                    title: '删除课表',
+                                    message: '确定删除「${timetables[i].name}」吗？此操作不可撤销。',
+                                    confirmText: '删除',
+                                    destructive: true,
+                                  );
+                                  if (!ok) return;
+                                  await store.deleteTimetable(timetables[i].id);
+                                  if (context.mounted) {
+                                    showHitToast(context, '已删除课表', level: BannerLevel.info);
+                                  }
+                                },
+                                child: const Text('删除'),
+                              ),
+                            ],
+                          ),
                         ),
                       ],
-                      child: const Text(
-                        '基于 Flutter 与 FlClash 的 prism_ui 构建的交互原型，完整移植其液态玻璃与丝滑交互；页面数据为本地示例数据。',
-                      ),
-                    ),
+                    ],
                   ),
                 ),
-                _SettingDivider(),
-                _SettingRow(
-                  icon: AppGlyphs.star,
-                  title: '开源组件',
-                  subtitle: 'prism_ui · FlClash（GPL-3.0）',
-                  onTap: () => showFloatingDialog<void>(
-                    context: context,
-                    child: AlertDialog(
-                      title: '开源组件',
-                      actions: [
-                        TextButton(
-                          onPressed: () => Navigator.of(context).maybePop(),
-                          child: const Text('关闭'),
-                        ),
-                      ],
-                      child: const Text(
-                        '界面与交互直接使用 chen08209 的 prism_ui 库（GPL-3.0），其源自 FlClash 的 UI 体系；字体与图标遵循各自许可。',
-                      ),
+
+              const SectionHeader(title: '合规与关于'),
+              HitCard(
+                padding: const EdgeInsets.symmetric(vertical: 4),
+                child: Column(
+                  children: [
+                    _ActionRow(
+                      title: '隐私政策与用户协议',
+                      subtitle: '查看数据保护说明、撤回同意与清除数据',
+                      onTap: () => pushHitPage<void>(context, const PrivacyPolicyPage(initialTab: 0)),
                     ),
+                    const HitDivider(indent: 14),
+                    _ActionRow(
+                      title: '关于工大研助手',
+                      subtitle: 'v1.3.3 (Android) · 非官方声明、联系开发者与备案信息',
+                      onTap: () => pushHitPage<void>(context, const AboutPage()),
+                    ),
+                  ],
+                ),
+              ),
+              if (loggedIn) ...[
+                const SizedBox(height: 12),
+                SizedBox(
+                  width: double.infinity,
+                  child: OutlinedButton(
+                    onPressed: _logout,
+                    child: Text(demo ? '退出本地示例模式' : '退出当前教务登录'),
                   ),
                 ),
               ],
-            ),
+              const SizedBox(height: 18),
+              Center(
+                child: Text(
+                  '工大研助手 Android · 本地优先存储',
+                  style: AppTextStyle.caption1.of(context).copyWith(color: colorScheme.onSurfaceVariant),
+                ),
+              ),
+            ],
           ),
-          const SizedBox(height: 18),
-          Center(
-            child: Text(
-              '工大研助手 Android 原型 · Local Demo Data',
-              style: AppTextStyle.caption1
-                  .of(context)
-                  .copyWith(color: colorScheme.onSurfaceVariant),
-            ),
-          ),
-        ],
+        );
+      },
+    );
+  }
+}
+
+class _PillToggle extends StatelessWidget {
+  const _PillToggle({required this.label, required this.active, required this.onTap});
+
+  final String label;
+  final bool active;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final colorScheme = context.colorScheme;
+    return GestureDetector(
+      onTap: onTap,
+      child: Container(
+        height: 38,
+        alignment: Alignment.center,
+        decoration: ShapeDecoration(
+          color: active ? colorScheme.primary : SurfaceLevel.block.colorOf(colorScheme),
+          shape: AppShape.all(16),
+        ),
+        child: Text(
+          label,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: AppTextStyle.footnote
+              .of(context, emphasized: active)
+              .copyWith(color: active ? colorScheme.onPrimary : colorScheme.onSurfaceVariant),
+        ),
       ),
     );
   }
 }
 
-class _SettingDivider extends StatelessWidget {
-  const _SettingDivider();
+class _ActionRow extends StatelessWidget {
+  const _ActionRow({required this.title, required this.subtitle, required this.onTap});
 
-  @override
-  Widget build(BuildContext context) {
-    return const HitDivider(indent: 50);
-  }
-}
-
-class _SettingRow extends StatelessWidget {
-  const _SettingRow({
-    required this.icon,
-    required this.title,
-    required this.subtitle,
-    required this.onTap,
-  });
-
-  final Glyph icon;
   final String title;
   final String subtitle;
   final VoidCallback onTap;
@@ -385,49 +645,33 @@ class _SettingRow extends StatelessWidget {
     final colorScheme = context.colorScheme;
     return PressSurface(
       fill: const Color(0x00000000),
-      shape: AppShape.all(18),
+      shape: AppShape.all(16),
       onPressed: onTap,
       padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
       child: Row(
         children: [
-          DecoratedBox(
-            decoration: ShapeDecoration(
-              color: colorScheme.primary.withValues(alpha: 0.12),
-              shape: AppShape.all(11),
-            ),
-            child: SizedBox.square(
-              dimension: 32,
-              child: Center(
-                child: GlyphIcon(icon, size: 18, color: colorScheme.primary),
-              ),
-            ),
-          ),
-          const SizedBox(width: 12),
           Expanded(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(
                   title,
-                  style: AppTextStyle.subheadline
+                  style: AppTextStyle.footnote
                       .of(context, emphasized: true)
                       .copyWith(color: colorScheme.onSurface),
                 ),
-                const SizedBox(height: 2),
+                const SizedBox(height: 3),
                 Text(
                   subtitle,
-                  style: AppTextStyle.footnote
+                  style: AppTextStyle.caption1
                       .of(context)
-                      .copyWith(color: colorScheme.onSurfaceVariant),
+                      .copyWith(color: colorScheme.onSurfaceVariant, height: 1.4),
                 ),
               ],
             ),
           ),
-          GlyphIcon(
-            AppGlyphs.chevronForward,
-            size: 16,
-            color: colorScheme.onSurfaceVariant,
-          ),
+          const SizedBox(width: 6),
+          GlyphIcon(AppGlyphs.chevronForward, size: 15, color: colorScheme.onSurfaceVariant),
         ],
       ),
     );
