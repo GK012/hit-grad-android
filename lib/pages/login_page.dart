@@ -52,6 +52,15 @@ class _GradLoginPageState extends State<GradLoginPage> {
       ..setBackgroundColor(const Color(0xFFF4F6FA))
       ..setNavigationDelegate(
         NavigationDelegate(
+          onNavigationRequest: (req) {
+            if (!req.isMainFrame) return NavigationDecision.navigate;
+            final upgraded = GradEasUrls.secureBenbuVpnUrl(req.url);
+            if (upgraded != req.url) {
+              _controller.loadRequest(Uri.parse(upgraded));
+              return NavigationDecision.prevent;
+            }
+            return NavigationDecision.navigate;
+          },
           onProgress: (p) {
             if (mounted) setState(() => _progress = p);
           },
@@ -142,7 +151,8 @@ class _GradLoginPageState extends State<GradLoginPage> {
           await _tryVerifyYjsgl(cur);
         } else if (_stage == 'GCOURSE_BRIDGE' && GradLoginMatcher.isGcourseHost(cur)) {
           if (GradEasUrls.pathOf(cur).contains('/to-welcome')) {
-            _completeLogin();
+            // /to-welcome?credential=... 可能是正在执行 SSO 票据交接的过渡页，等待后续跳转或超时兜底
+            return;
           } else {
             await _captureGcourseAndFinish(cur);
           }
@@ -268,7 +278,6 @@ class _GradLoginPageState extends State<GradLoginPage> {
     if (_stage == 'GCOURSE_BRIDGE') {
       if (GradLoginMatcher.isGcourseHost(url)) {
         if (GradEasUrls.pathOf(url).contains('/to-welcome')) {
-          _completeLogin();
           return;
         }
         await _captureGcourseAndFinish(url);

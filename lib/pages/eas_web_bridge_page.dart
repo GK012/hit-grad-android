@@ -57,6 +57,15 @@ class _EasWebBridgePageState extends State<EasWebBridgePage> {
       ..setBackgroundColor(const Color(0xFFF4F6FA))
       ..setNavigationDelegate(
         NavigationDelegate(
+          onNavigationRequest: (req) {
+            if (!req.isMainFrame) return NavigationDecision.navigate;
+            final upgraded = GradEasUrls.secureBenbuVpnUrl(req.url);
+            if (upgraded != req.url) {
+              _controller.loadRequest(Uri.parse(upgraded));
+              return NavigationDecision.prevent;
+            }
+            return NavigationDecision.navigate;
+          },
           onPageFinished: (url) => _onPageEnd(url),
           onUrlChange: (change) {
             final url = change.url;

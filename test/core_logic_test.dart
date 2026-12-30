@@ -139,6 +139,18 @@ void main() {
       expect(GradLoginMatcher.isGcourseHost('https://gcourse-hit-edu-cn.vpn.hit.edu.cn/zh/index'), isTrue);
       expect(GradLoginMatcher.isGcourseHost('https://gcourse.hit.edu.cn/zh/index'), isTrue);
       expect(GradLoginMatcher.isGcourseHost('https://yjsgl-hit-edu-cn.vpn.hit.edu.cn/xs/index'), isFalse);
+
+      expect(GradEasUrls.portalBase.startsWith('https://'), isTrue);
+      expect(GradEasUrls.yjsglBase.startsWith('https://'), isTrue);
+      expect(GradEasUrls.gcourseBase.startsWith('https://'), isTrue);
+      expect(
+        GradEasUrls.secureBenbuVpnUrl('http://i-hit-edu-cn.vpn.hit.edu.cn:1080/portal/home/'),
+        'https://i-hit-edu-cn.vpn.hit.edu.cn:1080/portal/home/',
+      );
+      expect(
+        GradEasUrls.secureBenbuVpnUrl('http://ic.lib.hit.edu.cn/'),
+        'http://ic.lib.hit.edu.cn/',
+      );
     });
   });
 

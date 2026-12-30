@@ -76,17 +76,19 @@ class GradHttpClient {
   ]) async {
     final client = http.Client();
     try {
-      final req = http.Request(method, Uri.parse(url));
+      final safeUrl = GradEasUrls.secureBenbuVpnUrl(url);
+      final req = http.Request(method, Uri.parse(safeUrl));
       req.followRedirects = false;
       req.headers.addAll(headers);
       if (body.isNotEmpty) req.body = body;
       final streamed = await client.send(req).timeout(Duration(milliseconds: timeoutMs));
       final bytes = await streamed.stream.toBytes();
       final text = utf8.decode(bytes, allowMalformed: true);
+      final rawLocation = streamed.headers['location'] ?? '';
       return _HttpResp(
         streamed.statusCode,
         text,
-        streamed.headers['location'] ?? '',
+        GradEasUrls.secureBenbuVpnUrl(rawLocation),
         streamed.headers['set-cookie'] ?? '',
       );
     } catch (_) {
