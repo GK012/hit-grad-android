@@ -8,6 +8,9 @@ class MarketCategoryMeta {
     this.shortLabel,
     this.accentColor,
     this.softBgColor,
+    this.darkAccentColor,
+    this.darkSoftBgColor,
+    this.darkFillColor,
   );
 
   final String code;
@@ -15,15 +18,22 @@ class MarketCategoryMeta {
   final String shortLabel;
   final String accentColor;
   final String softBgColor;
+  final String darkAccentColor;
+  final String darkSoftBgColor;
+  final String darkFillColor;
+
+  String accentHex(bool isDark) => isDark ? darkAccentColor : accentColor;
+  String softBgHex(bool isDark) => isDark ? darkSoftBgColor : softBgColor;
+  String fillHex(bool isDark) => isDark ? darkFillColor : accentColor;
 }
 
 const marketCategories = <MarketCategoryMeta>[
-  MarketCategoryMeta('urgent', '封楼/紧急', '紧急', '#DC2626', '#FEF2F2'),
-  MarketCategoryMeta('grad', '硕博培养', '硕博', '#0A4DA2', '#EBF3FF'),
-  MarketCategoryMeta('award', '奖助/学术', '奖助', '#059669', '#ECFDF5'),
-  MarketCategoryMeta('college', '学院/院所', '学院', '#7C3AED', '#F5F3FF'),
-  MarketCategoryMeta('campus', '校级综合', '校级', '#2563EB', '#EFF6FF'),
-  MarketCategoryMeta('routine', '例行/值班', '例行', '#64748B', '#F1F5F9'),
+  MarketCategoryMeta('urgent', '封楼/紧急', '紧急', '#DC2626', '#FEF2F2', '#F87171', '#3A181C', '#DC2626'),
+  MarketCategoryMeta('grad', '硕博培养', '硕博', '#0A4DA2', '#EBF3FF', '#60A5FA', '#162742', '#2563EB'),
+  MarketCategoryMeta('award', '奖助/学术', '奖助', '#059669', '#ECFDF5', '#34D399', '#123328', '#059669'),
+  MarketCategoryMeta('college', '学院/院所', '学院', '#7C3AED', '#F5F3FF', '#A78BFA', '#261C42', '#7C3AED'),
+  MarketCategoryMeta('campus', '校级综合', '校级', '#2563EB', '#EFF6FF', '#60A5FA', '#172844', '#2563EB'),
+  MarketCategoryMeta('routine', '例行/值班', '例行', '#64748B', '#F1F5F9', '#94A3B8', '#1F2937', '#475569'),
 ];
 
 /// 栏一（校内官方通知）主筛选分类（不含默认折叠的 routine，routine 由独立开关控制）

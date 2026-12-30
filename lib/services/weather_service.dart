@@ -2,7 +2,43 @@ import 'dart:convert';
 
 import 'package:http/http.dart' as http;
 
-import 'campus_map.dart';
+class WeatherCityPreset {
+  const WeatherCityPreset({
+    required this.key,
+    required this.name,
+    required this.lat,
+    required this.lng,
+    required this.demoTempC,
+    required this.demoDesc,
+    required this.demoCode,
+  });
+
+  final String key;
+  final String name;
+  final double lat;
+  final double lng;
+  final int demoTempC;
+  final String demoDesc;
+  final int demoCode;
+}
+
+const weatherCityPresets = <WeatherCityPreset>[
+  WeatherCityPreset(key: 'harbin', name: '哈尔滨', lat: 45.7429, lng: 126.6327, demoTempC: -9, demoDesc: '晴', demoCode: 0),
+  WeatherCityPreset(key: 'zhengzhou', name: '郑州', lat: 34.7466, lng: 113.6253, demoTempC: 6, demoDesc: '多云', demoCode: 2),
+  WeatherCityPreset(key: 'chongqing', name: '重庆', lat: 29.5630, lng: 106.5516, demoTempC: 11, demoDesc: '阴', demoCode: 3),
+  WeatherCityPreset(key: 'suzhou', name: '苏州', lat: 31.2989, lng: 120.5853, demoTempC: 9, demoDesc: '晴', demoCode: 0),
+  WeatherCityPreset(key: 'beijing', name: '北京', lat: 39.9042, lng: 116.4074, demoTempC: 1, demoDesc: '晴', demoCode: 0),
+  WeatherCityPreset(key: 'shanghai', name: '上海', lat: 31.2304, lng: 121.4737, demoTempC: 10, demoDesc: '多云', demoCode: 1),
+  WeatherCityPreset(key: 'shenzhen', name: '深圳', lat: 22.5431, lng: 114.0579, demoTempC: 21, demoDesc: '晴', demoCode: 0),
+  WeatherCityPreset(key: 'weihai', name: '威海', lat: 37.5131, lng: 122.1204, demoTempC: 2, demoDesc: '多云', demoCode: 2),
+];
+
+WeatherCityPreset findWeatherCity(String cityKey) {
+  for (final c in weatherCityPresets) {
+    if (c.key == cityKey) return c;
+  }
+  return weatherCityPresets.first;
+}
 
 class HourlyWeatherPoint {
   HourlyWeatherPoint({
@@ -21,7 +57,8 @@ class HourlyWeatherPoint {
 }
 
 class CampusWeatherForecast {
-  String campusName = '哈尔滨校区';
+  String cityKey = 'harbin';
+  String campusName = '哈尔滨';
   int currentTempC = 0;
   int currentWeatherCode = 0;
   String currentDesc = '晴';
@@ -45,9 +82,10 @@ class ClassWeatherSummary {
 
 class HitWeatherService {
   static const int _cacheTtlMs = 60 * 60 * 1000;
-  static CampusWeatherForecast? _cached;
+  static final Map<String, CampusWeatherForecast> _cityCache = {};
 
-  static CampusWeatherForecast? getCached() => _cached;
+  static CampusWeatherForecast? getCached([String cityKey = 'harbin']) =>
+      _cityCache[cityKey] ?? _cityCache['harbin'];
 
   static String describeWmoCode(int code) {
     if (code == 0) return '晴';
@@ -70,13 +108,15 @@ class HitWeatherService {
     return '紫外线极强';
   }
 
-  static CampusWeatherForecast createDemoForecast([int? nowMs]) {
+  static CampusWeatherForecast createDemoForecast([int? nowMs, String cityKey = 'harbin']) {
     final now = nowMs ?? DateTime.now().millisecondsSinceEpoch;
+    final preset = findWeatherCity(cityKey);
     final f = CampusWeatherForecast()
-      ..campusName = '哈尔滨校区'
-      ..currentTempC = -9
-      ..currentWeatherCode = 0
-      ..currentDesc = '晴'
+      ..cityKey = preset.key
+      ..campusName = preset.name
+      ..currentTempC = preset.demoTempC
+      ..currentWeatherCode = preset.demoCode
+      ..currentDesc = preset.demoDesc
       ..fetchedAtMs = now
       ..isDemo = true;
     final baseDate = DateTime.fromMillisecondsSinceEpoch(now);
@@ -87,10 +127,10 @@ class HitWeatherService {
         final cosVal = _cos((h - 14) / 24 * 6.283185307179586);
         f.hourly.add(HourlyWeatherPoint(
           hourKey: '${ymd}T${h.toString().padLeft(2, '0')}',
-          tempC: -10 + (cosVal * 4).round(),
+          tempC: preset.demoTempC - 1 + (cosVal * 4).round(),
           precipProb: h >= 20 ? 10 : 0,
           uvIndex: (h >= 10 && h <= 15) ? 2.1 : 0.2,
-          weatherCode: h >= 20 ? 2 : 0,
+          weatherCode: h >= 20 ? 2 : preset.demoCode,
         ));
       }
     }
@@ -98,19 +138,24 @@ class HitWeatherService {
   }
 
   static double _cos(double x) {
-    // 0.5 周期的近似足够展示天气演示
     var t = x % 6.283185307179586;
     if (t > 3.141592653589793) t -= 6.283185307179586;
     final t2 = t * t;
     return 1 - t2 / 2 + t2 * t2 / 24 - t2 * t2 * t2 / 720;
   }
 
-  static CampusWeatherForecast? parseOpenMeteoJson(String rawJson, [int? nowMs]) {
+  static CampusWeatherForecast? parseOpenMeteoJson(
+    String rawJson, [
+    int? nowMs,
+    String cityKey = 'harbin',
+  ]) {
     try {
       final root = jsonDecode(rawJson);
       if (root is! Map) return null;
+      final preset = findWeatherCity(cityKey);
       final f = CampusWeatherForecast()
-        ..campusName = '哈尔滨校区'
+        ..cityKey = preset.key
+        ..campusName = preset.name
         ..fetchedAtMs = nowMs ?? DateTime.now().millisecondsSinceEpoch;
       final cur = root['current'];
       if (cur is Map) {
@@ -144,41 +189,48 @@ class HitWeatherService {
     }
   }
 
-  static Future<CampusWeatherForecast?> fetchHarbinCampusWeather({
+  static Future<CampusWeatherForecast?> fetchCityWeather(
+    String cityKey, {
     bool demoMode = false,
     bool forceRefresh = false,
   }) async {
+    final preset = findWeatherCity(cityKey);
     final now = DateTime.now().millisecondsSinceEpoch;
     if (demoMode) {
-      final demo = createDemoForecast(now);
-      _cached = demo;
+      final demo = createDemoForecast(now, preset.key);
+      _cityCache[preset.key] = demo;
       return demo;
     }
+    final cached = _cityCache[preset.key];
     if (!forceRefresh &&
-        _cached != null &&
-        !_cached!.isDemo &&
-        (now - _cached!.fetchedAtMs) < _cacheTtlMs) {
-      return _cached;
+        cached != null &&
+        !cached.isDemo &&
+        (now - cached.fetchedAtMs) < _cacheTtlMs) {
+      return cached;
     }
-    final url = 'https://api.open-meteo.com/v1/forecast?latitude=${HitCampusMap.mainCampusLat}'
-        '&longitude=${HitCampusMap.mainCampusLng}'
+    final url = 'https://api.open-meteo.com/v1/forecast?latitude=${preset.lat}'
+        '&longitude=${preset.lng}'
         '&current=temperature_2m,weather_code&hourly=temperature_2m,precipitation_probability,uv_index,weather_code'
         '&timezone=Asia%2FShanghai&forecast_days=2';
     try {
-      final resp = await http
-          .get(Uri.parse(url))
-          .timeout(const Duration(seconds: 8));
+      final resp = await http.get(Uri.parse(url)).timeout(const Duration(seconds: 8));
       if (resp.statusCode >= 200 && resp.statusCode < 300) {
-        final parsed = parseOpenMeteoJson(resp.body, now);
+        final parsed = parseOpenMeteoJson(resp.body, now, preset.key);
         if (parsed != null) {
-          _cached = parsed;
+          _cityCache[preset.key] = parsed;
           return parsed;
         }
       }
     } catch (_) {
     }
-    return _cached;
+    return _cityCache[preset.key];
   }
+
+  static Future<CampusWeatherForecast?> fetchHarbinCampusWeather({
+    bool demoMode = false,
+    bool forceRefresh = false,
+  }) =>
+      fetchCityWeather('harbin', demoMode: demoMode, forceRefresh: forceRefresh);
 
   /// 为一节课提取「上课时间」与「下课时间」双时段天气与穿衣/带伞建议。
   static ClassWeatherSummary buildClassWeather(

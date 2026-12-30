@@ -987,6 +987,47 @@ class GradEasService {
     return summary;
   }
 
+  /// 按课程性质分类统计已通过学分（去重同一学期同门课程，兼容百分制与五级制）
+  static List<GradCreditBreakdownItem> computeCreditBreakdown(List<GradGradeItem> items) {
+    const palette = <int>[
+      0xFF0A4DA2,
+      0xFF0F766E,
+      0xFF7C3AED,
+      0xFFD97706,
+      0xFF0284C7,
+      0xFFBE185D,
+    ];
+    final seen = <String>{};
+    final map = <String, ({double credits, int courses})>{};
+    for (final g in items) {
+      if (g.credit <= 0) continue;
+      final scoreTrim = g.scoreText.trim();
+      final failed = (g.numericScore >= 0 && g.numericScore < 60) ||
+          scoreTrim.contains('不及格') ||
+          scoreTrim.contains('不通过') ||
+          scoreTrim == 'F';
+      if (failed) continue;
+      final dedupKey = '${g.courseCode.isNotEmpty ? g.courseCode : g.courseName}@${g.termName}';
+      if (!seen.add(dedupKey)) continue;
+      final prop = g.courseProperty.trim().isNotEmpty ? g.courseProperty.trim() : '其他课程';
+      final prev = map[prop];
+      map[prop] = (
+        credits: (prev?.credits ?? 0) + g.credit,
+        courses: (prev?.courses ?? 0) + 1,
+      );
+    }
+    final entries = map.entries.toList()..sort((a, b) => b.value.credits.compareTo(a.value.credits));
+    return [
+      for (var i = 0; i < entries.length; i++)
+        GradCreditBreakdownItem(
+          label: entries[i].key,
+          credits: (entries[i].value.credits * 10).round() / 10,
+          courses: entries[i].value.courses,
+          colorValue: palette[i % palette.length],
+        ),
+    ];
+  }
+
   /// 哈工大常用 4.0 制换算参考
   static double _scoreToGpa(double score) {
     if (score >= 90) return 4.0;

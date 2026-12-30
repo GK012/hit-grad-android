@@ -4,11 +4,13 @@ import 'package:prism_ui/icons/icons.dart';
 import 'package:prism_ui/prism_ui.dart';
 
 import '../data/models.dart';
+import '../data/research_models.dart';
 import '../icons/app_glyphs.dart';
 import '../services/calendar_service.dart';
 import '../services/campus_map.dart';
 import '../services/storage.dart';
 import '../services/time_utils.dart';
+import '../services/weather_service.dart';
 import '../theme.dart';
 import '../widgets/common.dart';
 import '../widgets/import_export_sheet.dart';
@@ -24,6 +26,68 @@ class ProfilePage extends StatefulWidget {
 
 class _ProfilePageState extends State<ProfilePage> {
   bool _calendarSyncing = false;
+  bool _showAdvisors = false;
+  bool _editingNickname = false;
+  final _nicknameCtrl = TextEditingController();
+  final _customBaseCtrl = TextEditingController();
+  final _schoolAdvisorCtrl = TextEditingController();
+  final _enterpriseAdvisorCtrl = TextEditingController();
+
+  @override
+  void dispose() {
+    _nicknameCtrl.dispose();
+    _customBaseCtrl.dispose();
+    _schoolAdvisorCtrl.dispose();
+    _enterpriseAdvisorCtrl.dispose();
+    super.dispose();
+  }
+
+  Future<void> _syncProfileRecommendations() async {
+    HapticFeedback.lightImpact();
+    final store = AppStore.instance;
+    final profile = store.profile.copyWith(
+      customBaseName: _customBaseCtrl.text.trim().isNotEmpty ? _customBaseCtrl.text.trim() : store.profile.customBaseName,
+      schoolAdvisor: _schoolAdvisorCtrl.text.trim().isNotEmpty ? _schoolAdvisorCtrl.text.trim() : store.profile.schoolAdvisor,
+      enterpriseAdvisor: _enterpriseAdvisorCtrl.text.trim().isNotEmpty ? _enterpriseAdvisorCtrl.text.trim() : store.profile.enterpriseAdvisor,
+      talkTarget: ResearchHubHelper.recommendedTalkTarget(store.profile.track),
+      configured: true,
+    );
+    await store.saveProfile(profile);
+
+    final recCredits = ResearchHubHelper.recommendedCreditGoal(profile.track).toDouble();
+    await store.saveAppearance(store.appearance.copyWith(creditGoal: recCredits));
+
+    final recSources = ResearchHubHelper.recommendedMarketSourceIds(profile);
+    final recKws = ResearchHubHelper.recommendedRadarKeywords(profile);
+    final nextMarket = store.marketConfig;
+    nextMarket.enabledSourceIds = {...nextMarket.enabledSourceIds, ...recSources}.toList();
+    nextMarket.watchKeywords = {...nextMarket.watchKeywords, ...recKws}.toList();
+    await store.saveMarketConfig(nextMarket);
+
+    final hub = store.researchHub;
+    final hasAnyDone = hub.milestones.any((m) => m.status != 'todo');
+    if (!hasAnyDone && hub.initializedTrack != profile.track) {
+      hub.initializedTrack = profile.track;
+      hub.milestones = ResearchHubHelper.defaultMilestonesForTrack(profile.track);
+      await store.saveResearchHub(hub);
+    }
+
+    final cityKey = ResearchHubHelper.effectiveWeatherCityKey(profile);
+    if (store.privacyAccepted) {
+      HitWeatherService.fetchCityWeather(
+        cityKey,
+        demoMode: store.session?.demoMode == true,
+        forceRefresh: true,
+      );
+    }
+    if (mounted) {
+      showHitToast(
+        context,
+        '已同步学分目标(${recCredits.toInt()})、推荐官网源、关注词与${findWeatherCity(cityKey).name}天气',
+        level: BannerLevel.success,
+      );
+    }
+  }
 
   Future<void> _syncCalendar(GradTimetable? tt) async {
     if (_calendarSyncing) return;
@@ -237,8 +301,156 @@ class _ProfilePageState extends State<ProfilePage> {
               ),
 
               const SectionHeader(
+                title: '培养身份与常驻基地',
+                subtitle: '自动适配学分目标、科研台账模板、基地官网与当地天气',
+              ),
+              Builder(builder: (context) {
+                final profile = store.profile;
+                if (_customBaseCtrl.text.isEmpty && profile.customBaseName.isNotEmpty) {
+                  _customBaseCtrl.text = profile.customBaseName;
+                }
+                if (_schoolAdvisorCtrl.text.isEmpty && profile.schoolAdvisor.isNotEmpty) {
+                  _schoolAdvisorCtrl.text = profile.schoolAdvisor;
+                }
+                if (_enterpriseAdvisorCtrl.text.isEmpty && profile.enterpriseAdvisor.isNotEmpty) {
+                  _enterpriseAdvisorCtrl.text = profile.enterpriseAdvisor;
+                }
+                return HitCard(
+                  padding: const EdgeInsets.all(16),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text('培养类别', style: AppTextStyle.caption1.of(context).copyWith(color: colorScheme.onSurfaceVariant)),
+                      const SizedBox(height: 8),
+                      Wrap(
+                        spacing: 8,
+                        runSpacing: 8,
+                        children: [
+                          for (final opt in gradTrackOptions)
+                            GestureDetector(
+                              onTap: () {
+                                HapticFeedback.selectionClick();
+                                store.saveProfile(profile.copyWith(track: opt.id, talkTarget: opt.talkTarget));
+                              },
+                              child: Container(
+                                padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 6),
+                                decoration: ShapeDecoration(
+                                  color: profile.track == opt.id
+                                      ? hitPrimaryFill(context)
+                                      : SurfaceLevel.block.colorOf(colorScheme),
+                                  shape: AppShape.all(999),
+                                ),
+                                child: Text(
+                                  '${opt.shortLabel} (${opt.creditGoal}学分)',
+                                  style: AppTextStyle.caption1.of(context, emphasized: profile.track == opt.id).copyWith(
+                                        color: profile.track == opt.id
+                                            ? const Color(0xFFFFFFFF)
+                                            : colorScheme.onSurfaceVariant,
+                                      ),
+                                ),
+                              ),
+                            ),
+                        ],
+                      ),
+                      const SizedBox(height: 12),
+                      Text('常驻基地 / 校区', style: AppTextStyle.caption1.of(context).copyWith(color: colorScheme.onSurfaceVariant)),
+                      const SizedBox(height: 8),
+                      Wrap(
+                        spacing: 8,
+                        runSpacing: 8,
+                        children: [
+                          for (final base in gradBaseOptions)
+                            GestureDetector(
+                              onTap: () {
+                                HapticFeedback.selectionClick();
+                                store.saveProfile(profile.copyWith(baseId: base.id));
+                              },
+                              child: Container(
+                                padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 6),
+                                decoration: ShapeDecoration(
+                                  color: profile.baseId == base.id
+                                      ? hitPrimaryFill(context)
+                                      : SurfaceLevel.block.colorOf(colorScheme),
+                                  shape: AppShape.all(999),
+                                ),
+                                child: Text(
+                                  base.shortLabel,
+                                  style: AppTextStyle.caption1.of(context, emphasized: profile.baseId == base.id).copyWith(
+                                        color: profile.baseId == base.id
+                                            ? const Color(0xFFFFFFFF)
+                                            : colorScheme.onSurfaceVariant,
+                                      ),
+                                ),
+                              ),
+                            ),
+                        ],
+                      ),
+                      if (profile.baseId == 'enterprise') ...[
+                        const SizedBox(height: 10),
+                        Text('企业基地所在城市（用于当地天气）',
+                            style: AppTextStyle.caption2.of(context).copyWith(color: colorScheme.onSurfaceVariant)),
+                        const SizedBox(height: 6),
+                        Wrap(
+                          spacing: 6,
+                          runSpacing: 6,
+                          children: [
+                            for (var i = 0; i < enterpriseCityKeys.length; i++)
+                              GestureDetector(
+                                onTap: () => store.saveProfile(profile.copyWith(enterpriseCityKey: enterpriseCityKeys[i])),
+                                child: HitTag(
+                                  label: enterpriseCityLabels[i],
+                                  color: profile.enterpriseCityKey == enterpriseCityKeys[i]
+                                      ? hitPrimaryText(context)
+                                      : colorScheme.onSurfaceVariant,
+                                ),
+                              ),
+                          ],
+                        ),
+                        const SizedBox(height: 8),
+                        HitTextField(
+                          controller: _customBaseCtrl,
+                          hintText: '自定义企业/联培基地名称（如：航天五院基地）',
+                          onChanged: (v) => store.saveProfile(profile.copyWith(customBaseName: v.trim())),
+                        ),
+                      ],
+                      const SizedBox(height: 10),
+                      GestureDetector(
+                        onTap: () => setState(() => _showAdvisors = !_showAdvisors),
+                        child: Text(
+                          _showAdvisors ? '收起校内 / 企业双导师设置 ▴' : '填写校内 / 企业双导师姓名（用于实践月报抬头）▾',
+                          style: AppTextStyle.caption1.of(context, emphasized: true).copyWith(color: hitPrimaryText(context)),
+                        ),
+                      ),
+                      if (_showAdvisors) ...[
+                        const SizedBox(height: 8),
+                        HitTextField(
+                          controller: _schoolAdvisorCtrl,
+                          hintText: '校内导师姓名（也可在查人员页一键设置）',
+                          onChanged: (v) => store.saveProfile(profile.copyWith(schoolAdvisor: v.trim())),
+                        ),
+                        const SizedBox(height: 8),
+                        HitTextField(
+                          controller: _enterpriseAdvisorCtrl,
+                          hintText: '企业 / 基地导师姓名（选填）',
+                          onChanged: (v) => store.saveProfile(profile.copyWith(enterpriseAdvisor: v.trim())),
+                        ),
+                      ],
+                      const SizedBox(height: 12),
+                      SizedBox(
+                        width: double.infinity,
+                        child: FilledButton(
+                          onPressed: _syncProfileRecommendations,
+                          child: const Text('一键同步学分目标、基地情报源与天气'),
+                        ),
+                      ),
+                    ],
+                  ),
+                );
+              }),
+
+              const SectionHeader(
                 title: '外观',
-                subtitle: '纯色白天 / 夜间模式 + 液态玻璃 + 课表样式',
+                subtitle: '跟随系统 / 白天 / 夜间 + 悬浮液态玻璃 + 课表样式',
               ),
               HitCard(
                 padding: const EdgeInsets.fromLTRB(16, 14, 16, 16),
@@ -257,10 +469,12 @@ class _ProfilePageState extends State<ProfilePage> {
                         ),
                         const Spacer(),
                         Text(
-                          appearance.themeMode == 'dark' ? '夜间模式' : '白天模式',
+                          appearance.themeMode == 'dark'
+                              ? '夜间模式'
+                              : (appearance.themeMode == 'light' ? '白天模式' : '跟随系统'),
                           style: AppTextStyle.caption1
                               .of(context, emphasized: true)
-                              .copyWith(color: colorScheme.primary),
+                              .copyWith(color: hitPrimaryText(context)),
                         ),
                       ],
                     ),
@@ -269,7 +483,15 @@ class _ProfilePageState extends State<ProfilePage> {
                       children: [
                         Expanded(
                           child: _PillToggle(
-                            label: '☀️ 白天模式',
+                            label: '跟随系统',
+                            active: settings.themeMode == ThemeMode.system,
+                            onTap: () => settings.setThemeMode(ThemeMode.system),
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: _PillToggle(
+                            label: '白天',
                             active: settings.themeMode == ThemeMode.light,
                             onTap: () => settings.setThemeMode(ThemeMode.light),
                           ),
@@ -277,13 +499,67 @@ class _ProfilePageState extends State<ProfilePage> {
                         const SizedBox(width: 8),
                         Expanded(
                           child: _PillToggle(
-                            label: '🌙 夜间模式',
+                            label: '夜间',
                             active: settings.themeMode == ThemeMode.dark,
                             onTap: () => settings.setThemeMode(ThemeMode.dark),
                           ),
                         ),
                       ],
                     ),
+                    const SizedBox(height: 14),
+                    const HitDivider(),
+                    const SizedBox(height: 12),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                '自定义称呼',
+                                style: AppTextStyle.footnote.of(context, emphasized: true).copyWith(color: colorScheme.onSurface),
+                              ),
+                              const SizedBox(height: 2),
+                              Text(
+                                appearance.nickname.isNotEmpty ? appearance.nickname : '未设置（默认显示教务姓名）',
+                                style: AppTextStyle.caption1.of(context).copyWith(color: colorScheme.onSurfaceVariant),
+                              ),
+                            ],
+                          ),
+                        ),
+                        OutlinedButton(
+                          onPressed: () {
+                            _nicknameCtrl.text = appearance.nickname;
+                            setState(() => _editingNickname = !_editingNickname);
+                          },
+                          child: Text(_editingNickname ? '收起' : '修改'),
+                        ),
+                      ],
+                    ),
+                    if (_editingNickname) ...[
+                      const SizedBox(height: 8),
+                      Row(
+                        children: [
+                          Expanded(
+                            child: HitTextField(
+                              controller: _nicknameCtrl,
+                              hintText: '输入称呼（最多 24 字，留空恢复默认）',
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          FilledButton(
+                            onPressed: () {
+                              final t = _nicknameCtrl.text.trim();
+                              final safe = t.length > 24 ? t.substring(0, 24) : t;
+                              store.saveAppearance(appearance.copyWith(nickname: safe));
+                              setState(() => _editingNickname = false);
+                              showHitToast(context, '已更新称呼', level: BannerLevel.success);
+                            },
+                            child: const Text('保存'),
+                          ),
+                        ],
+                      ),
+                    ],
                     const SizedBox(height: 16),
                     const HitDivider(),
                     const SizedBox(height: 14),
@@ -570,7 +846,7 @@ class _ProfilePageState extends State<ProfilePage> {
                     const HitDivider(indent: 14),
                     _ActionRow(
                       title: '关于工大研助手',
-                      subtitle: 'v1.3.3 (Android) · 非官方声明、联系开发者与备案信息',
+                      subtitle: 'v1.4.1 (Android) · 非官方声明、联系开发者与备案信息',
                       onTap: () => pushHitPage<void>(context, const AboutPage()),
                     ),
                   ],

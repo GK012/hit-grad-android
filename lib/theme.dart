@@ -12,6 +12,19 @@ const hitRose = Color(0xFFD6456B);
 const hitViolet = Color(0xFF7C3AED);
 const hitIndigo = Color(0xFF5B5BD6);
 
+const hitSeedColor = Color(0xFF0A4DA2);
+
+bool isDarkContext(BuildContext context) =>
+    context.colorScheme.brightness == Brightness.dark;
+
+/// WCAG AA 填充主色：浅色 #0A4DA2，深色 #2563EB（白字对比度 ≥ 4.93:1）
+Color hitPrimaryFill(BuildContext context) =>
+    isDarkContext(context) ? const Color(0xFF2563EB) : const Color(0xFF0A4DA2);
+
+/// 浅/深色自适应主文字/图标色
+Color hitPrimaryText(BuildContext context) =>
+    isDarkContext(context) ? const Color(0xFF60A5FA) : const Color(0xFF0A4DA2);
+
 const coursePalette = <Color>[
   Color(0xFF2563EB),
   Color(0xFF0F766E),
@@ -29,29 +42,46 @@ class CapsuleColorStyle {
   const CapsuleColorStyle(
     this.bgTop,
     this.bgBottom,
-    this.accent,
+    this.border,
     this.titleColor,
     this.subColor,
+    this.accent,
   );
 
   final Color bgTop;
   final Color bgBottom;
-  final Color accent;
+  final Color border;
   final Color titleColor;
   final Color subColor;
+  final Color accent;
 }
 
+/// 浅色模式高对比度课程胶囊色板（标题对比度 ≥ 7:1）
 const capsulePalette = <CapsuleColorStyle>[
-  CapsuleColorStyle(Color(0xFFD8D9FF), Color(0xFFE6DBFF), Color(0xFFA5B4FC), Color(0xFF1E2A6B), Color(0xFF4B558E)),
-  CapsuleColorStyle(Color(0xFFCCE9FF), Color(0xFFDCF4FF), Color(0xFF93C5FD), Color(0xFF0C3B6E), Color(0xFF3B6691)),
-  CapsuleColorStyle(Color(0xFFEED6FF), Color(0xFFF9DEFF), Color(0xFFD8B4FE), Color(0xFF4A1D6B), Color(0xFF734B91)),
-  CapsuleColorStyle(Color(0xFFCCF5E7), Color(0xFFDEF9F0), Color(0xFF6EE7B7), Color(0xFF064E3B), Color(0xFF2E725E)),
-  CapsuleColorStyle(Color(0xFFFFE2CC), Color(0xFFFFEEE0), Color(0xFFFDBA74), Color(0xFF7C2D12), Color(0xFF9A5438)),
-  CapsuleColorStyle(Color(0xFFFFD6E7), Color(0xFFFFE5F0), Color(0xFFF9A8D4), Color(0xFF831843), Color(0xFF9D466A)),
-  CapsuleColorStyle(Color(0xFFDCF4C6), Color(0xFFECFAD9), Color(0xFFA3E635), Color(0xFF365314), Color(0xFF567332)),
-  CapsuleColorStyle(Color(0xFFCCEBF0), Color(0xFFDFF5F8), Color(0xFF67E8F9), Color(0xFF164E63), Color(0xFF3D7184)),
-  CapsuleColorStyle(Color(0xFFFEF0C3), Color(0xFFFFF6D8), Color(0xFFFCD34D), Color(0xFF78350F), Color(0xFF965A2B)),
-  CapsuleColorStyle(Color(0xFFE2E8F8), Color(0xFFEEF2FF), Color(0xFF94A3B8), Color(0xFF1E293B), Color(0xFF475569)),
+  CapsuleColorStyle(Color(0xFFE0E7FF), Color(0xFFEDE9FE), Color(0xFFA5B4FC), Color(0xFF1E2A6B), Color(0xFF3F4B85), Color(0xFF4F46E5)),
+  CapsuleColorStyle(Color(0xFFD6EEFF), Color(0xFFE3F5FF), Color(0xFF7DD3FC), Color(0xFF0C3B6E), Color(0xFF2B5985), Color(0xFF0284C7)),
+  CapsuleColorStyle(Color(0xFFF3E2FF), Color(0xFFFAE8FF), Color(0xFFD8B4FE), Color(0xFF4A1D6B), Color(0xFF6B3F8B), Color(0xFF9333EA)),
+  CapsuleColorStyle(Color(0xFFD1FAE5), Color(0xFFE2FCEF), Color(0xFF6EE7B7), Color(0xFF064E3B), Color(0xFF1F6A54), Color(0xFF059669)),
+  CapsuleColorStyle(Color(0xFFFFE7D1), Color(0xFFFFF1E3), Color(0xFFFDBA74), Color(0xFF7C2D12), Color(0xFF924426), Color(0xFFEA580C)),
+  CapsuleColorStyle(Color(0xFFFFDCEB), Color(0xFFFFEAF3), Color(0xFFF9A8D4), Color(0xFF831843), Color(0xFF96385E), Color(0xFFDB2777)),
+  CapsuleColorStyle(Color(0xFFE2F7CE), Color(0xFFEEFBE1), Color(0xFF86EFAC), Color(0xFF274A13), Color(0xFF426728), Color(0xFF16A34A)),
+  CapsuleColorStyle(Color(0xFFD2F1F6), Color(0xFFE3F7FA), Color(0xFF67E8F9), Color(0xFF134E5E), Color(0xFF2E6A7C), Color(0xFF0891B2)),
+  CapsuleColorStyle(Color(0xFFFEF3C7), Color(0xFFFFF8DB), Color(0xFFFCD34D), Color(0xFF713F12), Color(0xFF8A5422), Color(0xFFD97706)),
+  CapsuleColorStyle(Color(0xFFE6ECF7), Color(0xFFF1F5FD), Color(0xFF94A3B8), Color(0xFF1E293B), Color(0xFF3E4C63), Color(0xFF475569)),
+];
+
+/// 深色模式专属宝石深色调课程色板（标题 #F8FAFC 对比度 ≥ 11:1，小字 #CBD5E1 对比度 ≥ 7.5:1）
+const capsulePaletteDark = <CapsuleColorStyle>[
+  CapsuleColorStyle(Color(0xFF1E2A4A), Color(0xFF19233E), Color(0xFF4F6BD9), Color(0xFFF8FAFC), Color(0xFFCBD5E1), Color(0xFF818CF8)),
+  CapsuleColorStyle(Color(0xFF16324A), Color(0xFF12293D), Color(0xFF3898D8), Color(0xFFF8FAFC), Color(0xFFCBD5E1), Color(0xFF38BDF8)),
+  CapsuleColorStyle(Color(0xFF33204A), Color(0xFF2A193E), Color(0xFFA06AE6), Color(0xFFF8FAFC), Color(0xFFDDD6FE), Color(0xFFC084FC)),
+  CapsuleColorStyle(Color(0xFF133A33), Color(0xFF0F302A), Color(0xFF2FA885), Color(0xFFF8FAFC), Color(0xFFA7F3D0), Color(0xFF34D399)),
+  CapsuleColorStyle(Color(0xFF452516), Color(0xFF3A1E12), Color(0xFFD97742), Color(0xFFF8FAFC), Color(0xFFFED7AA), Color(0xFFFB923C)),
+  CapsuleColorStyle(Color(0xFF461D34), Color(0xFF3A172B), Color(0xFFD95F9C), Color(0xFFF8FAFC), Color(0xFFFBCFE8), Color(0xFFF472B6)),
+  CapsuleColorStyle(Color(0xFF1F381E), Color(0xFF182E18), Color(0xFF5FB85C), Color(0xFFF8FAFC), Color(0xFFBBF7D0), Color(0xFF4ADE80)),
+  CapsuleColorStyle(Color(0xFF143840), Color(0xFF102E35), Color(0xFF36A9BF), Color(0xFFF8FAFC), Color(0xFFA5F3FC), Color(0xFF22D3EE)),
+  CapsuleColorStyle(Color(0xFF423015), Color(0xFF362610), Color(0xFFD49A38), Color(0xFFF8FAFC), Color(0xFFFDE68A), Color(0xFFFBBF24)),
+  CapsuleColorStyle(Color(0xFF253042), Color(0xFF1E2736), Color(0xFF64748B), Color(0xFFF8FAFC), Color(0xFFCBD5E1), Color(0xFF94A3B8)),
 ];
 
 int colorIndexFor(String courseName, [int explicitIndex = -1, int seed = 0]) {
@@ -70,12 +100,31 @@ int colorIndexFor(String courseName, [int explicitIndex = -1, int seed = 0]) {
 Color courseColorOf(String courseName, [int colorIndex = -1, int seed = 0]) =>
     coursePalette[colorIndexFor(courseName, colorIndex, seed)];
 
-CapsuleColorStyle capsuleStyleOf(String courseName, [int colorIndex = -1, int seed = 0]) =>
-    capsulePalette[colorIndexFor(courseName, colorIndex, seed) % capsulePalette.length];
+CapsuleColorStyle capsuleStyleOf(
+  String courseName, [
+  int colorIndex = -1,
+  int seed = 0,
+  bool isDark = false,
+]) {
+  final palette = isDark ? capsulePaletteDark : capsulePalette;
+  return palette[colorIndexFor(courseName, colorIndex, seed) % palette.length];
+}
+
+ThemeMode _parseThemeMode(String raw) {
+  if (raw == 'dark') return ThemeMode.dark;
+  if (raw == 'light') return ThemeMode.light;
+  return ThemeMode.system;
+}
+
+String _encodeThemeMode(ThemeMode mode) {
+  if (mode == ThemeMode.dark) return 'dark';
+  if (mode == ThemeMode.light) return 'light';
+  return 'system';
+}
 
 class AppSettings extends ChangeNotifier {
   AppSettings(this.store) {
-    _themeMode = store.appearance.themeMode == 'dark' ? ThemeMode.dark : ThemeMode.light;
+    _themeMode = _parseThemeMode(store.appearance.themeMode);
     _liquidGlass = store.appearance.liquidGlass;
     store.addListener(_onStoreChanged);
   }
@@ -90,7 +139,7 @@ class AppSettings extends ChangeNotifier {
   bool get liquidGlass => _liquidGlass;
 
   void _onStoreChanged() {
-    final mode = store.appearance.themeMode == 'dark' ? ThemeMode.dark : ThemeMode.light;
+    final mode = _parseThemeMode(store.appearance.themeMode);
     final glass = store.appearance.liquidGlass;
     var changed = false;
     if (mode != _themeMode) {
@@ -105,13 +154,11 @@ class AppSettings extends ChangeNotifier {
   }
 
   void setThemeMode(ThemeMode value) {
-    final dark = value == ThemeMode.dark;
-    final mode = dark ? ThemeMode.dark : ThemeMode.light;
-    if (_themeMode != mode) {
-      _themeMode = mode;
+    if (_themeMode != value) {
+      _themeMode = value;
       notifyListeners();
     }
-    final next = store.appearance.copyWith(themeMode: dark ? 'dark' : 'light');
+    final next = store.appearance.copyWith(themeMode: _encodeThemeMode(value));
     store.saveAppearance(next);
   }
 
@@ -148,8 +195,6 @@ class SettingsScope extends InheritedNotifier<AppSettings> {
     return scope!.notifier!;
   }
 }
-
-const hitSeedColor = Color(0xFF0A4DA2);
 
 ThemeData hitTheme(Brightness brightness, ColorStyle style) {
   return ThemeData(

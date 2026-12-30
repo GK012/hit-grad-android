@@ -522,26 +522,33 @@ class _CampusPageState extends State<CampusPage> {
               const SizedBox(height: 10),
 
               if (_searchResult == null)
-                Row(
-                  children: [
-                    Expanded(
-                      child: _ChannelTab(
-                        label: '校内官方通知',
-                        count: notices.length,
-                        active: _activeChannel == 0,
-                        onTap: () => _switchChannel(0),
+                Container(
+                  padding: const EdgeInsets.all(3),
+                  decoration: ShapeDecoration(
+                    color: SurfaceLevel.block.colorOf(colorScheme),
+                    shape: AppShape.all(13),
+                  ),
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: _ChannelTab(
+                          label: '校内官方通知',
+                          count: notices.length,
+                          active: _activeChannel == 0,
+                          onTap: () => _switchChannel(0),
+                        ),
                       ),
-                    ),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: _ChannelTab(
-                        label: '就业查询',
-                        count: jobs.length,
-                        active: _activeChannel == 1,
-                        onTap: () => _switchChannel(1),
+                      const SizedBox(width: 4),
+                      Expanded(
+                        child: _ChannelTab(
+                          label: '就业查询',
+                          count: jobs.length,
+                          active: _activeChannel == 1,
+                          onTap: () => _switchChannel(1),
+                        ),
                       ),
-                    ),
-                  ],
+                    ],
+                  ),
                 ),
 
               if (_statusTip.isNotEmpty) ...[
@@ -811,11 +818,14 @@ class _CampusPageState extends State<CampusPage> {
               for (final code in campusFilterCodes) ...[
                 const SizedBox(width: 6),
                 Builder(builder: (context) {
+                  final dark = isDarkContext(context);
                   final meta = getMarketCategoryMeta(code);
                   return _FilterChip(
                     label: meta.label,
                     active: _noticeCategoryFilter == code,
-                    color: _hexColor(meta.accentColor),
+                    color: _hexColor(meta.fillHex(dark)),
+                    softBg: _hexColor(meta.softBgHex(dark)),
+                    accentText: _hexColor(meta.accentHex(dark)),
                     onTap: () => setState(() => _noticeCategoryFilter = code),
                   );
                 }),
@@ -868,9 +878,17 @@ class _CampusPageState extends State<CampusPage> {
                   label: def.name,
                   active: _noticeSourceFilter == def.id,
                   small: true,
+                  isSourceChip: true,
                   onTap: () => setState(() => _noticeSourceFilter = def.id),
                 ),
               ],
+              const SizedBox(width: 6),
+              _FilterChip(
+                label: '+ 勾选学院/官网',
+                active: false,
+                small: true,
+                onTap: () => pushHitPage<void>(context, const MarketSettingsPage()),
+              ),
             ],
           ),
         ),
@@ -1222,15 +1240,21 @@ class _ChannelTab extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final colorScheme = context.colorScheme;
+    final dark = isDarkContext(context);
     return GestureDetector(
       onTap: onTap,
       child: Container(
-        height: 38,
+        height: 36,
         padding: const EdgeInsets.symmetric(horizontal: 8),
-        decoration: ShapeDecoration(
-          color: active ? colorScheme.primary : SurfaceLevel.card.colorOf(colorScheme),
-          shape: AppShape.all(14),
-        ),
+        decoration: active
+            ? ShapeDecoration(
+                color: dark ? const Color(0xFF2A374C) : SurfaceLevel.card.colorOf(colorScheme),
+                shape: AppShape.all(10),
+                shadows: dark
+                    ? null
+                    : const [BoxShadow(color: Color(0x140F172A), blurRadius: 6, offset: Offset(0, 2))],
+              )
+            : null,
         child: Row(
           mainAxisAlignment: MainAxisAlignment.center,
           children: [
@@ -1238,15 +1262,24 @@ class _ChannelTab extends StatelessWidget {
               label,
               style: AppTextStyle.footnote
                   .of(context, emphasized: active)
-                  .copyWith(color: active ? colorScheme.onPrimary : colorScheme.onSurfaceVariant),
+                  .copyWith(color: active ? colorScheme.onSurface : colorScheme.onSurfaceVariant),
             ),
             if (count > 0) ...[
               const SizedBox(width: 5),
-              Text(
-                '$count',
-                style: AppTextStyle.caption2
-                    .of(context, emphasized: true)
-                    .copyWith(color: active ? colorScheme.onPrimary : colorScheme.onSurfaceVariant),
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
+                decoration: ShapeDecoration(
+                  color: active
+                      ? hitPrimaryFill(context).withValues(alpha: 0.16)
+                      : colorScheme.outlineVariant.withValues(alpha: 0.25),
+                  shape: AppShape.all(999),
+                ),
+                child: Text(
+                  '$count',
+                  style: AppTextStyle.caption2.of(context, emphasized: true).copyWith(
+                        color: active ? hitPrimaryText(context) : colorScheme.onSurfaceVariant,
+                      ),
+                ),
               ),
             ],
           ],
@@ -1262,32 +1295,64 @@ class _FilterChip extends StatelessWidget {
     required this.active,
     required this.onTap,
     this.color,
+    this.softBg,
+    this.accentText,
     this.small = false,
+    this.isSourceChip = false,
   });
 
   final String label;
   final bool active;
   final VoidCallback onTap;
   final Color? color;
+  final Color? softBg;
+  final Color? accentText;
   final bool small;
+  final bool isSourceChip;
 
   @override
   Widget build(BuildContext context) {
     final colorScheme = context.colorScheme;
-    final tone = color ?? colorScheme.primary;
+    final dark = isDarkContext(context);
+    final fillTone = color ?? hitPrimaryFill(context);
+    final Color bg;
+    final Color fg;
+    BorderSide side = BorderSide.none;
+
+    if (small || isSourceChip) {
+      if (active) {
+        bg = dark ? const Color(0xFF2B3A52) : const Color(0xFF1E293B);
+        fg = const Color(0xFFFFFFFF);
+        if (dark) side = const BorderSide(color: Color(0xFF60A5FA), width: 1);
+      } else {
+        bg = SurfaceLevel.card.colorOf(colorScheme);
+        fg = colorScheme.onSurfaceVariant;
+        side = BorderSide(color: colorScheme.outlineVariant.withValues(alpha: 0.45), width: 0.8);
+      }
+    } else if (active) {
+      bg = fillTone;
+      fg = const Color(0xFFFFFFFF);
+    } else if (softBg != null && accentText != null) {
+      bg = softBg!;
+      fg = accentText!;
+    } else {
+      bg = SurfaceLevel.block.colorOf(colorScheme);
+      fg = colorScheme.onSurfaceVariant;
+    }
+
     return GestureDetector(
       onTap: onTap,
       child: Container(
-        padding: EdgeInsets.symmetric(horizontal: small ? 9 : 11, vertical: small ? 4 : 6),
+        padding: EdgeInsets.symmetric(horizontal: small ? 10 : 11, vertical: small ? 5 : 6),
         decoration: ShapeDecoration(
-          color: active ? tone : SurfaceLevel.block.colorOf(colorScheme),
-          shape: AppShape.all(999),
+          color: bg,
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(999), side: side),
         ),
         child: Text(
           label,
           style: (small ? AppTextStyle.caption2 : AppTextStyle.caption1)
-              .of(context, emphasized: active)
-              .copyWith(color: active ? const Color(0xFFFFFFFF) : colorScheme.onSurfaceVariant),
+              .of(context, emphasized: active || (softBg != null))
+              .copyWith(color: fg),
         ),
       ),
     );
@@ -1387,17 +1452,26 @@ class _NoticeCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final colorScheme = context.colorScheme;
+    final dark = isDarkContext(context);
     final meta = getMarketCategoryMeta(item.category);
-    final tone = _hexColor(meta.accentColor);
-    return Card(
-      onPressed: onTap,
-      radius: 20,
-      padding: const EdgeInsets.all(14),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            children: [
+    final tone = _hexColor(meta.accentHex(dark));
+    final isUrgent = item.category == 'urgent';
+    return Container(
+      decoration: isUrgent
+          ? BoxDecoration(
+              borderRadius: BorderRadius.circular(20),
+              border: Border.all(color: colorScheme.error.withValues(alpha: 0.7), width: 1),
+            )
+          : null,
+      child: Card(
+        onPressed: onTap,
+        radius: 20,
+        padding: const EdgeInsets.all(14),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
               HitTag(label: meta.label, color: tone),
               if (item.aiSummarized) ...[
                 const SizedBox(width: 6),
@@ -1434,9 +1508,10 @@ class _NoticeCard extends StatelessWidget {
           const SizedBox(height: 8),
           Text(
             item.title,
-            style: AppTextStyle.subheadline
-                .of(context, emphasized: true)
-                .copyWith(color: colorScheme.onSurface, height: 1.4),
+            style: AppTextStyle.subheadline.of(context, emphasized: !item.isRoutine).copyWith(
+                  color: item.isRoutine ? colorScheme.onSurfaceVariant : colorScheme.onSurface,
+                  height: 1.4,
+                ),
           ),
           if (item.summary.isNotEmpty) ...[
             const SizedBox(height: 5),
@@ -1476,10 +1551,11 @@ class _NoticeCard extends StatelessWidget {
               '命中关注：${watchHits.take(3).join(' · ')}',
               style: AppTextStyle.caption1
                   .of(context, emphasized: true)
-                  .copyWith(color: colorScheme.primary),
+                  .copyWith(color: hitAmber),
             ),
           ],
         ],
+      ),
       ),
     );
   }

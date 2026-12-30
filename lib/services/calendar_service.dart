@@ -54,4 +54,42 @@ class GradCalendarService {
       message: res['message']?.toString() ?? '系统日历同步结束',
     );
   }
+
+  /// 将单个硕博培养节点或论文截稿 DDL 写入系统日历（09:00–10:00，提前 1 天提醒）。
+  static Future<GradCalendarSyncResult> addSingleDeadlineEvent({
+    required String title,
+    required String dateYmd,
+    String description = '',
+  }) async {
+    final m = RegExp(r'^(\d{4})-(\d{1,2})-(\d{1,2})$').firstMatch(dateYmd.trim());
+    if (m == null) {
+      return GradCalendarSyncResult(
+        success: false,
+        createdCount: 0,
+        message: '日期格式应为 YYYY-MM-DD',
+      );
+    }
+    final y = int.parse(m.group(1)!);
+    final mo = int.parse(m.group(2)!);
+    final d = int.parse(m.group(3)!);
+    final start = DateTime(y, mo, d, 9, 0);
+    final end = DateTime(y, mo, d, 10, 0);
+    final key = 'hub_${dateYmd}_${title.hashCode}';
+    final events = [
+      {
+        'title': '[硕博节点] $title',
+        'startMs': start.millisecondsSinceEpoch,
+        'endMs': end.millisecondsSinceEpoch,
+        'location': '',
+        'description': '${description.isNotEmpty ? '$description\n' : ''}[工大研助手] 硕博科研台账',
+        'reminderMinutes': 1440,
+      },
+    ];
+    final res = await NativeBridge.syncCalendar(jsonEncode(events), key);
+    return GradCalendarSyncResult(
+      success: res['success'] == true,
+      createdCount: (res['created'] as num?)?.toInt() ?? 0,
+      message: res['message']?.toString() ?? (res['success'] == true ? '已写入系统日历提醒' : '写入系统日历失败'),
+    );
+  }
 }

@@ -5,13 +5,17 @@ import 'package:hit_grad_android/data/demo_data.dart';
 import 'package:hit_grad_android/data/market_models.dart';
 import 'package:hit_grad_android/data/models.dart';
 import 'package:hit_grad_android/data/research_models.dart';
+import 'package:hit_grad_android/services/card_service.dart';
 import 'package:hit_grad_android/services/eas_config.dart';
 import 'package:hit_grad_android/services/eas_service.dart';
 import 'package:hit_grad_android/services/feed_fetcher.dart';
+import 'package:hit_grad_android/services/friend_protocol.dart';
+import 'package:hit_grad_android/services/library_service.dart';
 import 'package:hit_grad_android/services/market_service.dart';
 import 'package:hit_grad_android/services/people_service.dart';
 import 'package:hit_grad_android/services/smart_parser.dart';
 import 'package:hit_grad_android/services/time_utils.dart';
+import 'package:hit_grad_android/theme.dart';
 
 void main() {
   group('time utils & ICS', () {
@@ -294,52 +298,142 @@ void main() {
     });
   });
 
-  group('v1.4.1 research hub, people search & store compliance', () {
-    test('ResearchHubState tracks, milestones, JSON roundtrip and Markdown export', () {
-      final hub = ResearchHubState.createDefault(track: 'phd_special');
-      expect(hub.track, 'phd_special');
+  group('v1.4.1 HarmonyOS parity: research hub, card, library, friends, people & compliance', () {
+    test('ResearchHubState 5 tracks, blind-review checklist, hero summary, reimbursements & Markdown export', () {
+      final profile = GradProfileConfig(
+        track: 'phd_nsee',
+        baseId: 'zhengzhou',
+        schoolAdvisor: '张教授',
+        enterpriseAdvisor: '李总师',
+      );
+      final hub = ResearchHubState.createDefault(track: 'phd_nsee');
+      expect(hub.track, 'phd_nsee');
       expect(hub.trackTitle, contains('卓工'));
-      expect(hub.milestones, isNotEmpty);
-      hub.milestones.first.completed = true;
-      hub.outputs.add(ResearchOutputItem()
-        ..id = 'out_1'
-        ..kind = 'paper'
-        ..title = '非线性振动自适应控制'
-        ..venue = 'Mechanical Systems and Signal Processing'
-        ..stage = 'submitted');
-      hub.practiceLogs.add(PracticeLogItem()
-        ..id = 'prac_1'
-        ..dateText = '2026-12-30'
-        ..company = '航天某院所'
-        ..summary = '完成振动台联调测试'
-        ..expenseYuan = 320.5);
+      expect(hub.milestones.length, 10);
+      expect(hub.milestones.any((m) => m.checklist.length == 6), isTrue);
+
+      hub.milestones.first.status = 'done';
+      hub.outputs.add(ResearchOutputItem(
+        kind: 'paper',
+        title: '非线性振动自适应控制',
+        venue: 'IEEE TCST',
+        rankTag: 'SCI 一区',
+        status: 'rebuttal',
+        rebuttalDdlYmd: ResearchHubHelper.offsetYmd(5),
+      ));
+      hub.practiceLogs.add(PracticeLogEntry(
+        dateYmd: '2026-12-30',
+        periodLabel: '12月第4周',
+        workDone: '完成振动台联调测试',
+        issues: '传感器温漂待补偿',
+      ));
+      hub.reimbursements.add(ReimbursementItem(
+        title: '差旅高铁票',
+        category: '差旅',
+        amountYuan: 320.5,
+        status: 'pending',
+      ));
 
       final restored = ResearchHubState.fromJson(hub.toJson());
-      expect(restored.track, 'phd_special');
-      expect(restored.milestones.first.completed, isTrue);
+      expect(restored.milestones.first.status, 'done');
       expect(restored.outputs.length, 1);
-      expect(restored.outputs.first.title, '非线性振动自适应控制');
+      expect(restored.reimbursements.first.amountYuan, 320.5);
 
-      final md = ResearchHubState.exportPracticeMarkdown(restored.practiceLogs, restored.baseName);
-      expect(md, contains('航天某院所'));
-      expect(md, contains('320.50'));
+      final hero = ResearchHubHelper.buildHeroSummary(restored, profile);
+      expect(hero.hasFocus, isTrue);
+      expect(hero.isUrgent, isTrue);
+      expect(hero.targetTab, 2);
+
+      final reimb = ResearchHubHelper.computeReimbursementSummary(restored.reimbursements);
+      expect(reimb.pendingTotal, 320.5);
+      expect(reimb.pendingCount, 1);
+
+      final md = ResearchHubHelper.exportPracticeReportMarkdown(restored.practiceLogs, profile);
+      expect(md, contains('郑州高等研究院'));
+      expect(md, contains('张教授'));
+      expect(md, contains('完成振动台联调测试'));
     });
 
-    test('HitPeopleService decodes reversed emails and parses public search results', () {
-      expect(
-        HitPeopleService.decodeReversedEmail('nc.ude.tih@gnahz'),
-        'zhang@hit.edu.cn',
+    test('BenbuCardService parses balance, spending, merges ledger & builds monthly view', () {
+      final bal = BenbuCardService.parseBenbuCard('["26S001001", "¥186.50元"]', '26S001001');
+      expect(bal.amount, '186.50');
+      final sp = BenbuCardService.parseBenbuSpending(
+        '[2, 2850, 1650, 0, 2850, 12000, 0, 0, 0, 0, 0, 1200, 1650, [{"effectdate":"2026-12-30 12:15:00","tranamt":-1650,"tranname":"刷卡消费","mercname":"学苑楼一楼食堂"}]]',
       );
+      expect(sp.today, '16.50');
+      expect(sp.yesterday, '12.00');
+      expect(sp.rows.length, 1);
+
+      final merged1 = BenbuCardService.mergeCardTransactions(const [], sp.rows);
+      final merged2 = BenbuCardService.mergeCardTransactions(merged1, sp.rows);
+      expect(merged2.length, 1);
+      final view = BenbuCardService.buildCardHistoryView(
+        merged2,
+        range: CardHistoryRange.month,
+        year: 2026,
+        month: 12,
+        page: 1,
+      );
+      expect(view.count, 1);
+      expect(view.amount, '16.50');
+    });
+
+    test('HitLibraryService parses Benbu hours and notices HTML', () {
+      const hoursHtml =
+          '<div class="wp_articlecontent"><table><tr><td>一校区</td><td>自习区</td><td>07:30-22:30</td></tr></table></div>';
+      final hours = HitLibraryService.parseBenbuHours(hoursHtml);
+      expect(hours.length, 1);
+      expect(hours.first.title, '一校区 · 自习区');
+      expect(hours.first.detail, '07:30-22:30');
+
+      const noticesHtml = '<a href="/2026/1228/c14793a999999/page.htm">关于元旦期间开馆时间安排的通知</a>';
+      final notices = HitLibraryService.parseBenbuNotices(noticesHtml);
+      expect(notices.length, 1);
+      expect(notices.first.detail, '2026-12-28');
+    });
+
+    test('GradFriendProtocol & GradFriendCodec HITA1 roundtrip and common free slots', () {
+      final tt = GradDemoData.createDemoTimetable();
+      final own = GradFriendProtocol.fromGradTimetable(tt, '我', full: true);
+      final token = GradFriendCodec.encode(own);
+      expect(token.startsWith('HITA1:'), isTrue);
+      final decoded = GradFriendCodec.decode('同学分享给你：$token 请查收');
+      expect(decoded.nickname, '我');
+      expect(decoded.mode, 'full');
+      expect(decoded.occurrences.length, own.occurrences.length);
+
+      final slots = GradFriendProtocol.compareWeek(own, [decoded], 1);
+      expect(slots.length, 7 * 12);
+      expect(slots.any((s) => s.free), isTrue);
+      expect(slots.any((s) => s.busy.isNotEmpty), isTrue);
+    });
+
+    test('HitPeopleService decodes reversed emails, parses 17-section teacher body & search results', () {
+      expect(HitPeopleService.decodeReversedEmail('nc.ude.tih@gnahz'), 'zhang@hit.edu.cn');
       const rawJson =
-          '{"rows":[{"name":"张三","department":"机电工程学院","title":"教授 / 博士生导师","email":"nc.ude.tih@nasgnahz","url":"https://homepage.hit.edu.cn/zhangsan","research":"智能制造与机器人"}]}';
+          '{"rows":[{"id":"1001","userName":"张三","department":"机电工程学院","url":"zhangsan","browse":1200,"shortDescription":"智能制造与机器人"}]}';
       final people = HitPeopleService.parseSearchResponse(rawJson);
       expect(people.length, 1);
       expect(people.first.name, '张三');
-      expect(people.first.email, 'zhangsan@hit.edu.cn');
-      expect(people.first.department, '机电工程学院');
+      expect(people.first.homepageUrl, 'https://homepage.hit.edu.cn/zhangsan');
+
+      final sections = HitPeopleService.parseTeacherBodyHtml(
+        '"<div><h3>研究领域</h3><p>非线性振动与控制</p><h3>招生信息</h3><p>每年招收硕博若干</p></div>"',
+      );
+      expect(sections.length, 2);
+      expect(sections.first.title, '研究领域');
+      expect(sections.first.content, contains('非线性振动'));
     });
 
-    test('compliance: no third-party payment deep links and privacyAccepted gates campus fetch', () {
+    test('GradEasService.computeCreditBreakdown & dark capsule palette', () {
+      final breakdown = GradEasService.computeCreditBreakdown(GradDemoData.createDemoGrades().items);
+      expect(breakdown, isNotEmpty);
+      final darkStyle = capsuleStyleOf('矩阵分析', 0, 0, true);
+      final lightStyle = capsuleStyleOf('矩阵分析', 0, 0, false);
+      expect(darkStyle.bgTop != lightStyle.bgTop, isTrue);
+    });
+
+    test('compliance: no third-party payment deep links and privacyAccepted gates auto fetch', () {
       final libDir = Directory('lib');
       expect(libDir.existsSync(), isTrue);
       for (final entity in libDir.listSync(recursive: true)) {
@@ -349,8 +443,8 @@ void main() {
           expect(content.contains('weixin://'), isFalse, reason: 'Found weixin:// in ${entity.path}');
         }
       }
-      final campusCode = File('lib/pages/campus_page.dart').readAsStringSync();
-      expect(campusCode.contains('store.privacyAccepted'), isTrue);
+      expect(File('lib/pages/campus_page.dart').readAsStringSync().contains('store.privacyAccepted'), isTrue);
+      expect(File('lib/pages/today_page.dart').readAsStringSync().contains('privacyAccepted'), isTrue);
     });
   });
 }

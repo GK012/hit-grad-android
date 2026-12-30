@@ -2,8 +2,10 @@ import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:prism_ui/prism_ui.dart';
 
+import '../data/research_models.dart';
 import '../icons/app_glyphs.dart';
 import '../services/storage.dart';
+import '../services/weather_service.dart';
 import '../widgets/common.dart';
 import 'campus_page.dart';
 import 'privacy_policy_page.dart';
@@ -24,6 +26,7 @@ class _HomeShellState extends State<HomeShell> {
 
   void _select(int index) {
     if (index == _index) return;
+    HapticFeedback.selectionClick();
     setState(() => _index = index);
   }
 
@@ -136,6 +139,11 @@ class _PrivacyConsentOverlay extends StatelessWidget {
                       child: FilledButton(
                         onPressed: () async {
                           await AppStore.instance.setPrivacyAccepted(true);
+                          final cityKey = ResearchHubHelper.effectiveWeatherCityKey(AppStore.instance.profile);
+                          HitWeatherService.fetchCityWeather(
+                            cityKey,
+                            demoMode: AppStore.instance.session?.demoMode == true,
+                          );
                           onAccepted();
                         },
                         child: const Text('同意并继续'),

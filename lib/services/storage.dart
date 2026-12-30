@@ -9,8 +9,10 @@ import '../data/json_helpers.dart';
 import '../data/market_models.dart';
 import '../data/models.dart';
 import '../data/research_models.dart';
+import 'card_service.dart';
+import 'friend_protocol.dart';
 
-/// 本地持久化存储（单 JSON 文件），管理会话、课表、成绩缓存、考试、待办、外观与校内通知缓存。
+/// 本地持久化存储（单 JSON 文件），管理会话、课表、成绩、考试、待办、外观、培养画像、科研台账、校园卡账本、好友课表与校内通知缓存。
 class AppStore extends ChangeNotifier {
   AppStore._();
 
@@ -32,7 +34,10 @@ class AppStore extends ChangeNotifier {
   MarketFeedMeta marketMeta = MarketFeedMeta();
   List<HitJobItem> jobItems = [];
   MarketFeedMeta jobMeta = MarketFeedMeta();
+  GradProfileConfig profile = GradProfileConfig();
   ResearchHubState researchHub = ResearchHubState.createDefault();
+  CardSnapshot? cardSnapshot;
+  List<SavedFriendEntry> friendEntries = [];
 
   GradTimetable? get activeTimetable {
     if (timetables.isEmpty) return null;
@@ -107,11 +112,22 @@ class AppStore extends ChangeNotifier {
       if (obj['jobMeta'] is Map) {
         jobMeta = MarketFeedMeta.fromJson(asMap(obj['jobMeta']));
       }
+      if (obj['profile'] is Map) {
+        profile = GradProfileConfig.fromJson(asMap(obj['profile']));
+      }
       if (obj['researchHub'] is Map) {
         researchHub = ResearchHubState.fromJson(asMap(obj['researchHub']));
       }
-    } catch (_) {
-    }
+      if (obj['cardSnapshot'] is Map) {
+        cardSnapshot = CardSnapshot.fromJson(asMap(obj['cardSnapshot']));
+      }
+      if (obj['friendEntries'] is List) {
+        friendEntries = (obj['friendEntries'] as List)
+            .map((e) => SavedFriendEntry.fromJson(asMap(e)))
+            .whereType<SavedFriendEntry>()
+            .toList();
+      }
+    } catch (_) {}
   }
 
   Map<String, dynamic> _toJson() => {
@@ -128,7 +144,10 @@ class AppStore extends ChangeNotifier {
         'marketMeta': marketMeta.toJson(),
         'jobItems': jobItems.map((e) => e.toJson()).toList(),
         'jobMeta': jobMeta.toJson(),
+        'profile': profile.toJson(),
         'researchHub': researchHub.toJson(),
+        'cardSnapshot': cardSnapshot?.toJson(),
+        'friendEntries': friendEntries.map((e) => e.toJson()).toList(),
       };
 
   Future<void> _persist() async {
@@ -137,8 +156,7 @@ class AppStore extends ChangeNotifier {
       if (_file == null) return;
       await _file!.parent.create(recursive: true);
       await _file!.writeAsString(jsonEncode(_toJson()), flush: true);
-    } catch (_) {
-    }
+    } catch (_) {}
   }
 
   Future<void> saveSession(GradSession? s) async {
@@ -162,8 +180,7 @@ class AppStore extends ChangeNotifier {
       final existing = timetables[i];
       if (existing.id == tt.id ||
           (tt.termCode.isNotEmpty && existing.termCode == tt.termCode)) {
-        final manualCourses =
-            existing.courses.where((c) => c.manual).toList();
+        final manualCourses = existing.courses.where((c) => c.manual).toList();
         if (!tt.courses.any((c) => c.manual) && manualCourses.isNotEmpty) {
           tt.courses.addAll(manualCourses);
         }
@@ -241,21 +258,37 @@ class AppStore extends ChangeNotifier {
     await _persist();
   }
 
+  Future<void> saveProfile(GradProfileConfig p) async {
+    profile = p;
+    await _persist();
+  }
+
   Future<void> saveResearchHub(ResearchHubState hub) async {
     researchHub = hub;
     await _persist();
   }
 
-  /// 导出本地课表、待办、考试与外观偏好为 JSON 备份文本（不含 Cookie/学号/API Key）。
+  Future<void> saveCardSnapshot(CardSnapshot? snap) async {
+    cardSnapshot = snap;
+    await _persist();
+  }
+
+  Future<void> saveFriendEntries(List<SavedFriendEntry> entries) async {
+    friendEntries = entries;
+    await _persist();
+  }
+
+  /// 导出本地课表、待办、考试、培养画像、科研台账与外观偏好为 JSON 备份文本（不含 Cookie/学号/API Key）。
   String exportSafeBackupJson() {
     final payload = {
-      'schema': 'hit-grad-backup-v1',
+      'schema': 'hit-grad-backup-v2',
       'exportedAt': DateTime.now().millisecondsSinceEpoch,
       'activeTimetableId': activeTimetableId,
       'timetables': timetables.map((e) => e.toJson()).toList(),
       'tasks': tasks.map((e) => e.toJson()).toList(),
       'exams': exams.map((e) => e.toJson()).toList(),
       'appearance': appearance.toJson(),
+      'profile': profile.toJson(),
       'researchHub': researchHub.toJson(),
     };
     return const JsonEncoder.withIndent('  ').convert(payload);
@@ -295,6 +328,9 @@ class AppStore extends ChangeNotifier {
     if (obj['appearance'] is Map) {
       appearance = GradAppearanceConfig.fromJson(asMap(obj['appearance']));
     }
+    if (obj['profile'] is Map) {
+      profile = GradProfileConfig.fromJson(asMap(obj['profile']));
+    }
     if (obj['researchHub'] is Map) {
       researchHub = ResearchHubState.fromJson(asMap(obj['researchHub']));
     }
@@ -312,10 +348,12 @@ class AppStore extends ChangeNotifier {
       marketItems = GradDemoData.createDemoMarketItems();
       marketMeta = GradDemoData.createDemoMarketMeta();
     }
+    if (researchHub.outputs.isEmpty && researchHub.talks.isEmpty) {
+      researchHub = ResearchHubHelper.createDemoHubState(track: profile.track);
+    }
     await _persist();
   }
 
-  /// 一键清空本应用全部本地数据并撤回隐私同意。
   Future<void> clearAllLocalData() async {
     session = null;
     timetables = [];
@@ -323,19 +361,14 @@ class AppStore extends ChangeNotifier {
     exams = [];
     tasks = [];
     gradesCache = null;
-    privacyAccepted = false;
-    appearance = GradAppearanceConfig();
-    marketConfig = MarketAiConfig();
     marketItems = [];
     marketMeta = MarketFeedMeta();
     jobItems = [];
     jobMeta = MarketFeedMeta();
-    notifyListeners();
-    try {
-      if (_file != null && await _file!.exists()) {
-        await _file!.delete();
-      }
-    } catch (_) {
-    }
+    profile = GradProfileConfig();
+    researchHub = ResearchHubState.createDefault();
+    cardSnapshot = null;
+    friendEntries = [];
+    await _persist();
   }
 }

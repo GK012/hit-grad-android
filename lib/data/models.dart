@@ -517,8 +517,22 @@ class GradPortalItem {
   final String group;
 }
 
+class GradCreditBreakdownItem {
+  const GradCreditBreakdownItem({
+    required this.label,
+    required this.credits,
+    required this.courses,
+    required this.colorValue,
+  });
+
+  final String label;
+  final double credits;
+  final int courses;
+  final int colorValue;
+}
+
 class GradAppearanceConfig {
-  /// 'light' 白天模式 | 'dark' 夜间模式
+  /// 'system' 跟随系统 | 'light' 白天模式 | 'dark' 夜间模式
   String themeMode;
   bool liquidGlass;
 
@@ -532,8 +546,14 @@ class GradAppearanceConfig {
   bool fadePastCourses;
   int colorSeed;
 
+  /// 毕业学分目标（硕士默认 32，博士 14/18，直博 38）
+  double creditGoal;
+
+  /// 自定义称呼（最多 24 字符）
+  String nickname;
+
   GradAppearanceConfig({
-    this.themeMode = 'light',
+    this.themeMode = 'system',
     this.liquidGlass = true,
     this.timetableStyle = 'capsule',
     this.paletteStyle = 'pastel',
@@ -541,6 +561,8 @@ class GradAppearanceConfig {
     this.showTeacher = false,
     this.fadePastCourses = false,
     this.colorSeed = 0,
+    this.creditGoal = 32,
+    this.nickname = '',
   });
 
   GradAppearanceConfig copyWith({
@@ -552,6 +574,8 @@ class GradAppearanceConfig {
     bool? showTeacher,
     bool? fadePastCourses,
     int? colorSeed,
+    double? creditGoal,
+    String? nickname,
   }) {
     return GradAppearanceConfig(
       themeMode: themeMode ?? this.themeMode,
@@ -562,6 +586,8 @@ class GradAppearanceConfig {
       showTeacher: showTeacher ?? this.showTeacher,
       fadePastCourses: fadePastCourses ?? this.fadePastCourses,
       colorSeed: colorSeed ?? this.colorSeed,
+      creditGoal: creditGoal ?? this.creditGoal,
+      nickname: nickname ?? this.nickname,
     );
   }
 
@@ -574,12 +600,14 @@ class GradAppearanceConfig {
         'showTeacher': showTeacher,
         'fadePastCourses': fadePastCourses,
         'colorSeed': colorSeed,
+        'creditGoal': creditGoal,
+        'nickname': nickname,
       };
 
   factory GradAppearanceConfig.fromJson(Map<String, dynamic> j) {
     final cfg = GradAppearanceConfig();
     final tm = asString(j['themeMode']).trim();
-    if (tm == 'light' || tm == 'dark') cfg.themeMode = tm;
+    if (tm == 'system' || tm == 'light' || tm == 'dark') cfg.themeMode = tm;
     if (j['liquidGlass'] is bool) cfg.liquidGlass = j['liquidGlass'] == true;
     final st = asString(j['timetableStyle']).trim();
     if (st == 'capsule' || st == 'classic') cfg.timetableStyle = st;
@@ -589,6 +617,10 @@ class GradAppearanceConfig {
     if (j['showTeacher'] is bool) cfg.showTeacher = j['showTeacher'] == true;
     if (j['fadePastCourses'] is bool) cfg.fadePastCourses = j['fadePastCourses'] == true;
     cfg.colorSeed = asInt(j['colorSeed'], 0);
+    final cg = asDouble(j['creditGoal'], 32);
+    if (cg >= 1 && cg <= 200) cfg.creditGoal = cg;
+    final nick = asString(j['nickname']).trim();
+    cfg.nickname = nick.length > 24 ? nick.substring(0, 24) : nick;
     return cfg;
   }
 }

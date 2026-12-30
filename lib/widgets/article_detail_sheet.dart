@@ -3,6 +3,7 @@ import 'package:prism_ui/icons/icons.dart';
 import 'package:prism_ui/prism_ui.dart';
 
 import '../data/market_models.dart';
+import '../data/research_models.dart';
 import '../icons/app_glyphs.dart';
 import '../pages/market_settings_page.dart';
 import '../pages/web_browser_page.dart';
@@ -168,6 +169,54 @@ class _ArticleDetailSheetState extends State<_ArticleDetailSheet> {
                       .copyWith(color: colorScheme.onSurface, height: 1.35),
                 ),
                 const SizedBox(height: 12),
+                // 一键记入硕博科研台账（对齐鸿蒙 v1.4.1）
+                Row(
+                  children: [
+                    Expanded(
+                      child: OutlinedButton(
+                        onPressed: () async {
+                          final hub = store.researchHub;
+                          hub.talks.insert(
+                            0,
+                            AcademicTalkItem(
+                              title: widget.title,
+                              dateYmd: _publishedAt.length >= 10
+                                  ? _publishedAt.substring(0, 10)
+                                  : ResearchHubHelper.todayYmd(),
+                              speaker: widget.sourceName,
+                              location: _digest?.locationOrScope ?? '',
+                              sourceUrl: widget.url,
+                            ),
+                          );
+                          await store.saveResearchHub(hub);
+                          if (mounted) showHitToast(context, '已记入「科研台账 · 学术报告」', level: BannerLevel.success);
+                        },
+                        child: const Text('记入学术报告'),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: OutlinedButton(
+                        onPressed: () async {
+                          final hub = store.researchHub;
+                          final m = RegExp(r'\d{4}-\d{1,2}-\d{1,2}').firstMatch(_digest?.deadlineOrTime ?? '');
+                          hub.milestones.add(CultivationMilestone(
+                            title: widget.title,
+                            stage: widget.sourceName,
+                            status: 'doing',
+                            targetDateYmd: m?.group(0) ?? '',
+                            note: _digest?.aiSummary.isNotEmpty == true ? _digest!.aiSummary : widget.fallbackSummary,
+                            linkedNoticeUrl: widget.url,
+                          ));
+                          await store.saveResearchHub(hub);
+                          if (mounted) showHitToast(context, '已写入「科研台账 · 培养时间轴」', level: BannerLevel.success);
+                        },
+                        child: const Text('写入培养时间轴'),
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 8),
                 Row(
                   children: [
                     Expanded(
