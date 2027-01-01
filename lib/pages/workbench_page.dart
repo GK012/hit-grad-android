@@ -14,6 +14,7 @@ import '../theme.dart';
 import '../widgets/common.dart';
 import '../widgets/import_export_sheet.dart';
 import 'campus_card_page.dart';
+import 'campus_contacts_page.dart';
 import 'campus_library_page.dart';
 import 'exam_task_page.dart';
 import 'friend_timetable_page.dart';
@@ -22,6 +23,7 @@ import 'import_timetable_page.dart';
 import 'login_page.dart';
 import 'notice_portal_page.dart';
 import 'people_search_page.dart';
+import 'rain_classroom_page.dart';
 import 'research_hub_page.dart';
 import 'web_browser_page.dart';
 
@@ -109,7 +111,12 @@ class WorkbenchPage extends StatelessWidget {
             ],
           ),
           body: ListView(
-            padding: EdgeInsets.fromLTRB(16, topInset + 4, 16, 132),
+            padding: EdgeInsets.fromLTRB(
+              16,
+              topInset + 4,
+              16,
+              NavigationDock.insetOf(context) + 24,
+            ),
             children: [
               // 1. 账号与双会话状态卡片
               HitCard(
@@ -125,7 +132,7 @@ class WorkbenchPage extends StatelessWidget {
                           alignment: Alignment.center,
                           decoration: BoxDecoration(color: hitPrimaryFill(context), shape: BoxShape.circle),
                           child: Text(
-                            displayName.isNotEmpty ? displayName.substring(0, 1) : '研',
+                            firstGrapheme(displayName),
                             style: AppTextStyle.subheadline
                                 .of(context, emphasized: true)
                                 .copyWith(color: const Color(0xFFFFFFFF)),
@@ -399,6 +406,30 @@ class WorkbenchPage extends StatelessWidget {
                       icon: AppGlyphs.connections,
                       color: const Color(0xFF0284C7),
                       onTap: () => pushHitPage<void>(context, const FriendTimetablePage()),
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 10),
+              Row(
+                children: [
+                  Expanded(
+                    child: _BentoAction(
+                      title: '校内办事查',
+                      subtitle: '24 部门 · 213 处室直拨',
+                      icon: AppGlyphs.search,
+                      color: const Color(0xFF7C3AED),
+                      onTap: () => pushHitPage<void>(context, const CampusContactsPage()),
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: _BentoAction(
+                      title: '长江雨课堂',
+                      subtitle: '课件与作业 DDL 自动同步',
+                      icon: AppGlyphs.resources,
+                      color: const Color(0xFF059669),
+                      onTap: () => pushHitPage<void>(context, const RainClassroomPage()),
                     ),
                   ),
                 ],

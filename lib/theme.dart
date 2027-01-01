@@ -122,16 +122,29 @@ String _encodeThemeMode(ThemeMode mode) {
   return 'system';
 }
 
+ColorStyle _parseColorStyle(String raw) {
+  if (raw == 'soft') return ColorStyle.soft;
+  if (raw == 'monochrome') return ColorStyle.monochrome;
+  return ColorStyle.tinted;
+}
+
+String _encodeColorStyle(ColorStyle style) {
+  if (style == ColorStyle.soft) return 'soft';
+  if (style == ColorStyle.monochrome) return 'monochrome';
+  return 'tinted';
+}
+
 class AppSettings extends ChangeNotifier {
   AppSettings(this.store) {
     _themeMode = _parseThemeMode(store.appearance.themeMode);
+    _colorStyle = _parseColorStyle(store.appearance.colorStyle);
     _liquidGlass = store.appearance.liquidGlass;
     store.addListener(_onStoreChanged);
   }
 
   final AppStore store;
   late ThemeMode _themeMode;
-  ColorStyle _colorStyle = ColorStyle.tinted;
+  late ColorStyle _colorStyle;
   late bool _liquidGlass;
 
   ThemeMode get themeMode => _themeMode;
@@ -140,10 +153,15 @@ class AppSettings extends ChangeNotifier {
 
   void _onStoreChanged() {
     final mode = _parseThemeMode(store.appearance.themeMode);
+    final style = _parseColorStyle(store.appearance.colorStyle);
     final glass = store.appearance.liquidGlass;
     var changed = false;
     if (mode != _themeMode) {
       _themeMode = mode;
+      changed = true;
+    }
+    if (style != _colorStyle) {
+      _colorStyle = style;
       changed = true;
     }
     if (glass != _liquidGlass) {
@@ -166,6 +184,9 @@ class AppSettings extends ChangeNotifier {
     if (_colorStyle == value) return;
     _colorStyle = value;
     notifyListeners();
+    store.saveAppearance(
+      store.appearance.copyWith(colorStyle: _encodeColorStyle(value)),
+    );
   }
 
   void setLiquidGlass(bool value) {
@@ -204,6 +225,8 @@ ThemeData hitTheme(Brightness brightness, ColorStyle style) {
       style: style,
     ),
     fontFamilyFallback: const [
+      'PingFang SC',
+      'Hiragino Sans GB',
       'MiSans',
       'HarmonyOS Sans SC',
       'Noto Sans SC',

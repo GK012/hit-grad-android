@@ -1,3 +1,5 @@
+import 'dart:io' show Platform;
+
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:prism_ui/icons/icons.dart';
@@ -12,7 +14,7 @@ import 'web_browser_page.dart';
 class AboutPage extends StatelessWidget {
   const AboutPage({super.key});
 
-  static const _appVersion = '1.4.1 (Android)';
+  static String get _appVersion => '1.5.0 (${Platform.isIOS ? 'iOS' : 'Android'})';
   static const _bundleName = 'com.gongz.hitgrad';
   static const _repoUrl = 'https://github.com/GK012/hit-grad-android';
   static const _contactEmail = '272921321+GK012@users.noreply.github.com';
@@ -39,7 +41,7 @@ class AboutPage extends StatelessWidget {
                   height: 76,
                   alignment: Alignment.center,
                   decoration: BoxDecoration(
-                    color: colorScheme.primary,
+                    color: hitPrimaryFill(context),
                     borderRadius: BorderRadius.circular(18),
                   ),
                   child: const GlyphIcon(AppGlyphs.sparkle, size: 38, color: Color(0xFFFFFFFF)),
@@ -107,7 +109,7 @@ class AboutPage extends StatelessWidget {
                 _InfoRow(
                   label: '开发者',
                   value: '个人开发者（GK012）',
-                  onTap: () {},
+                  onTap: null,
                 ),
                 const HitDivider(indent: 14),
                 _InfoRow(
@@ -163,19 +165,16 @@ class AboutPage extends StatelessWidget {
 }
 
 class _InfoRow extends StatelessWidget {
-  const _InfoRow({required this.label, required this.value, required this.onTap});
+  const _InfoRow({required this.label, required this.value, this.onTap});
 
   final String label;
   final String value;
-  final VoidCallback onTap;
+  final VoidCallback? onTap;
 
   @override
   Widget build(BuildContext context) {
     final colorScheme = context.colorScheme;
-    return PressSurface(
-      fill: const Color(0x00000000),
-      shape: AppShape.all(16),
-      onPressed: onTap,
+    final row = Padding(
       padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
       child: Row(
         children: [
@@ -199,9 +198,17 @@ class _InfoRow extends StatelessWidget {
               ],
             ),
           ),
-          GlyphIcon(AppGlyphs.chevronForward, size: 15, color: colorScheme.onSurfaceVariant),
+          if (onTap != null)
+            GlyphIcon(AppGlyphs.chevronForward, size: 15, color: colorScheme.onSurfaceVariant),
         ],
       ),
+    );
+    if (onTap == null) return row;
+    return PressSurface(
+      fill: const Color(0x00000000),
+      shape: AppShape.all(16),
+      onPressed: onTap,
+      child: row,
     );
   }
 }

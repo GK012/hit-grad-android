@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:prism_ui/icons/icons.dart';
@@ -8,7 +10,9 @@ import '../icons/app_glyphs.dart';
 import '../services/campus_map.dart';
 import '../services/smart_parser.dart';
 import '../services/storage.dart';
+import '../theme.dart';
 import '../widgets/common.dart';
+import '../widgets/hit_segmented_control.dart';
 
 const _taskCategories = ['科研', '组会', '论文', '作业', '考试'];
 
@@ -46,6 +50,8 @@ class _ExamTaskPageState extends State<ExamTaskPage> {
   bool _smartParsing = false;
   String _smartStatusTip = '';
   bool _smartUsedAi = false;
+  List<SmartScheduleDraft> _batchDrafts = [];
+  Set<int> _batchSelected = {};
   String _newTaskCategory = '科研';
   bool _showAddTask = false;
   bool _showAddExam = false;
@@ -77,8 +83,59 @@ class _ExamTaskPageState extends State<ExamTaskPage> {
         showHitToast(context, '剪贴板为空');
       }
     } catch (_) {
-      showHitToast(context, '请手动粘贴文本到输入框');
+      if (mounted) showHitToast(context, '请手动粘贴文本到输入框');
     }
+  }
+
+  int _parseLocalDateMs(String dateText, String timeText) {
+    final dm = RegExp(r'(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})').firstMatch(dateText.trim());
+    if (dm == null) return DateTime.now().millisecondsSinceEpoch;
+    final y = int.parse(dm.group(1)!);
+    final mo = int.parse(dm.group(2)!).clamp(1, 12);
+    final d = int.parse(dm.group(3)!).clamp(1, 31);
+    final tm = RegExp(r'(\d{1,2})[:：](\d{2})').firstMatch(timeText.trim());
+    final h = tm != null ? int.parse(tm.group(1)!).clamp(0, 23) : 9;
+    final mi = tm != null ? int.parse(tm.group(2)!).clamp(0, 59) : 0;
+    return DateTime(y, mo, d, h, mi).millisecondsSinceEpoch;
+  }
+
+  Future<void> _syncExamToCalendar(GradExamItem exam) async {
+    final startMs = exam.timestampMs > 0
+        ? exam.timestampMs
+        : _parseLocalDateMs(exam.dateText, exam.timeText);
+    var endMs = startMs + 2 * 3600 * 1000;
+    final rangeM = RegExp(r'\d{1,2}[:：]\d{2}\s*[-~至]\s*(\d{1,2})[:：](\d{2})').firstMatch(exam.timeText);
+    if (rangeM != null) {
+      final base = DateTime.fromMillisecondsSinceEpoch(startMs);
+      final endDt = DateTime(
+        base.year,
+        base.month,
+        base.day,
+        int.parse(rangeM.group(1)!).clamp(0, 23),
+        int.parse(rangeM.group(2)!).clamp(0, 59),
+      );
+      if (endDt.millisecondsSinceEpoch > startMs) endMs = endDt.millisecondsSinceEpoch;
+    }
+    final payload = jsonEncode([
+      {
+        'title': '考试：${exam.courseName}',
+        'location': [exam.location, if (exam.seat.isNotEmpty) '座位 ${exam.seat}']
+            .where((s) => s.isNotEmpty)
+            .join(' · '),
+        'description':
+            '${exam.note.isNotEmpty ? '${exam.note}\n' : ''}[工大研助手] exam_${exam.id}',
+        'startMs': startMs,
+        'endMs': endMs,
+        'reminderMinutes': 60,
+      }
+    ]);
+    final res = await NativeBridge.syncCalendar(payload, 'exam_${exam.id}');
+    if (!mounted) return;
+    showHitToast(
+      context,
+      res['message']?.toString() ?? (res['success'] == true ? '已写入系统日历' : '写入系统日历失败'),
+      level: res['success'] == true ? BannerLevel.success : BannerLevel.warning,
+    );
   }
 
   Future<void> _runSmartParse() async {
@@ -91,10 +148,26 @@ class _ExamTaskPageState extends State<ExamTaskPage> {
     final store = AppStore.instance;
     setState(() {
       _smartParsing = true;
+      _batchDrafts = [];
+      _batchSelected = {};
       _smartStatusTip = store.marketConfig.hasAiReady() ? '正在调用 BYOK AI 解析…' : '正在本地智能解析…';
     });
     try {
-      final draft = await SmartScheduleParser.parseWithAiOrLocal(raw, store.marketConfig);
+      final multi = await SmartScheduleParser.parseBatchWithAiOrLocal(raw, store.marketConfig);
+      if (!mounted) return;
+      if (multi.length >= 2) {
+        setState(() {
+          _batchDrafts = multi;
+          _batchSelected = {for (var i = 0; i < multi.length; i++) i};
+          _smartUsedAi = multi.first.usedAi;
+          _smartStatusTip = '识别到 ${multi.length} 条日程，可勾选后一键批量入库';
+        });
+        showHitToast(context, '已批量识别 ${multi.length} 条日程', level: BannerLevel.success);
+        return;
+      }
+      final draft = multi.isNotEmpty
+          ? multi.first
+          : await SmartScheduleParser.parseWithAiOrLocal(raw, store.marketConfig);
       if (!mounted) return;
       setState(() {
         _smartUsedAi = draft.usedAi;
@@ -128,6 +201,64 @@ class _ExamTaskPageState extends State<ExamTaskPage> {
     } finally {
       if (mounted) setState(() => _smartParsing = false);
     }
+  }
+
+  Future<void> _saveSelectedBatch() async {
+    if (_batchSelected.isEmpty) {
+      showHitToast(context, '请至少勾选一条日程', level: BannerLevel.warning);
+      return;
+    }
+    final store = AppStore.instance;
+    final nextTasks = [...store.tasks];
+    final nextExams = [...store.exams];
+    var taskAdded = 0;
+    var examAdded = 0;
+    for (var i = 0; i < _batchDrafts.length; i++) {
+      if (!_batchSelected.contains(i)) continue;
+      final d = _batchDrafts[i];
+      if (d.kind == 'exam') {
+        nextExams.insert(
+          0,
+          GradExamItem(
+            courseName: d.title,
+            dateText: d.dateText,
+            timeText: d.timeText,
+            location: d.location,
+            seat: d.seat,
+            note: d.note,
+            timestampMs: _parseLocalDateMs(d.dateText, d.timeText),
+          ),
+        );
+        examAdded++;
+      } else {
+        nextTasks.insert(
+          0,
+          GradTaskItem(
+            title: d.title,
+            category: _taskCategories.contains(d.category) ? d.category : '科研',
+            dueText: [d.dateText, d.timeText].where((s) => s.isNotEmpty).join(' '),
+            note: [d.location, d.note].where((s) => s.isNotEmpty).join(' · '),
+          ),
+        );
+        taskAdded++;
+      }
+    }
+    if (taskAdded > 0) await store.saveTasks(nextTasks);
+    if (examAdded > 0) await store.saveExams(nextExams);
+    if (!mounted) return;
+    setState(() {
+      _batchDrafts = [];
+      _batchSelected = {};
+      _showSmartPanel = false;
+      _smartController.clear();
+      _smartStatusTip = '';
+      if (examAdded > 0 && taskAdded == 0) _activeSegment = 1;
+    });
+    showHitToast(
+      context,
+      '已批量保存 ${taskAdded > 0 ? '$taskAdded 条待办' : ''}${taskAdded > 0 && examAdded > 0 ? '、' : ''}${examAdded > 0 ? '$examAdded 场考试' : ''}',
+      level: BannerLevel.success,
+    );
   }
 
   Future<void> _addTask() async {
@@ -166,9 +297,17 @@ class _ExamTaskPageState extends State<ExamTaskPage> {
     await store.saveTasks(next);
   }
 
-  Future<void> _deleteTask(String id) async {
+  Future<void> _deleteTask(GradTaskItem task) async {
+    final ok = await showHitConfirm(
+      context,
+      title: '删除待办',
+      message: '确定删除「${task.title}」吗？',
+      confirmText: '删除',
+      destructive: true,
+    );
+    if (!ok) return;
     final store = AppStore.instance;
-    await store.saveTasks(store.tasks.where((t) => t.id != id).toList());
+    await store.saveTasks(store.tasks.where((t) => t.id != task.id).toList());
   }
 
   Future<void> _addExam() async {
@@ -178,15 +317,15 @@ class _ExamTaskPageState extends State<ExamTaskPage> {
       return;
     }
     final dateText = _examDateController.text.trim();
-    final parsed = DateTime.tryParse(dateText);
+    final timeText = _examTimeController.text.trim();
     final item = GradExamItem(
       courseName: name,
       dateText: dateText,
-      timeText: _examTimeController.text.trim(),
+      timeText: timeText,
       location: _examLocationController.text.trim(),
       seat: _examSeatController.text.trim(),
       note: _examNoteController.text.trim(),
-      timestampMs: parsed?.millisecondsSinceEpoch ?? DateTime.now().millisecondsSinceEpoch,
+      timestampMs: _parseLocalDateMs(dateText, timeText),
     );
     final store = AppStore.instance;
     await store.saveExams([item, ...store.exams]);
@@ -206,9 +345,17 @@ class _ExamTaskPageState extends State<ExamTaskPage> {
     showHitToast(context, '已保存考试安排', level: BannerLevel.success);
   }
 
-  Future<void> _deleteExam(String id) async {
+  Future<void> _deleteExam(GradExamItem exam) async {
+    final ok = await showHitConfirm(
+      context,
+      title: '删除考试',
+      message: '确定删除「${exam.courseName}」的考试记录吗？',
+      confirmText: '删除',
+      destructive: true,
+    );
+    if (!ok) return;
     final store = AppStore.instance;
-    await store.saveExams(store.exams.where((e) => e.id != id).toList());
+    await store.saveExams(store.exams.where((e) => e.id != exam.id).toList());
   }
 
   Future<void> _navigateExamLocation(String location) async {
@@ -231,7 +378,12 @@ class _ExamTaskPageState extends State<ExamTaskPage> {
       listenable: store,
       builder: (context, _) {
         final tasks = store.tasks;
-        final exams = store.exams;
+        final exams = [...store.exams]
+          ..sort((a, b) {
+            final ta = a.timestampMs > 0 ? a.timestampMs : _parseLocalDateMs(a.dateText, a.timeText);
+            final tb = b.timestampMs > 0 ? b.timestampMs : _parseLocalDateMs(b.dateText, b.timeText);
+            return ta.compareTo(tb);
+          });
         final aiReady = store.marketConfig.hasAiReady();
         final unfinished = tasks.where((t) => !t.completed).length;
 
@@ -263,23 +415,12 @@ class _ExamTaskPageState extends State<ExamTaskPage> {
           body: ListView(
             padding: EdgeInsets.fromLTRB(16, topInset + 4, 16, 60),
             children: [
-              Row(
-                children: [
-                  Expanded(
-                    child: _SegTab(
-                      label: '科研与学习待办 ($unfinished)',
-                      active: _activeSegment == 0,
-                      onTap: () => setState(() => _activeSegment = 0),
-                    ),
-                  ),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: _SegTab(
-                      label: '考试安排 (${exams.length})',
-                      active: _activeSegment == 1,
-                      onTap: () => setState(() => _activeSegment = 1),
-                    ),
-                  ),
+              HitSegmentedControl<int>(
+                value: _activeSegment,
+                onChanged: (v) => setState(() => _activeSegment = v),
+                segments: [
+                  HitSegment(value: 0, label: '待办 ($unfinished)'),
+                  HitSegment(value: 1, label: '考试 (${exams.length})'),
                 ],
               ),
               const SizedBox(height: 12),
@@ -367,7 +508,7 @@ class _ExamTaskPageState extends State<ExamTaskPage> {
                             ),
                           ),
                           TextButton(
-                            onPressed: () => _deleteTask(task.id),
+                            onPressed: () => _deleteTask(task),
                             child: const Text('删除'),
                           ),
                         ],
@@ -446,14 +587,23 @@ class _ExamTaskPageState extends State<ExamTaskPage> {
                           Column(
                             crossAxisAlignment: CrossAxisAlignment.end,
                             children: [
-                              if (exam.location.isNotEmpty &&
-                                  HitCampusMap.matchBuilding(exam.location) != null)
-                                GestureDetector(
-                                  onTap: () => _navigateExamLocation(exam.location),
-                                  child: HitTag(label: '📍 导航', color: colorScheme.primary),
-                                ),
+                              Wrap(
+                                spacing: 6,
+                                children: [
+                                  GestureDetector(
+                                    onTap: () => _syncExamToCalendar(exam),
+                                    child: HitTag(label: '日历', color: hitGreen),
+                                  ),
+                                  if (exam.location.isNotEmpty &&
+                                      HitCampusMap.matchBuilding(exam.location) != null)
+                                    GestureDetector(
+                                      onTap: () => _navigateExamLocation(exam.location),
+                                      child: HitTag(label: '导航', color: hitPrimaryText(context)),
+                                    ),
+                                ],
+                              ),
                               TextButton(
-                                onPressed: () => _deleteExam(exam.id),
+                                onPressed: () => _deleteExam(exam),
                                 child: const Text('删除'),
                               ),
                             ],
@@ -528,6 +678,96 @@ class _ExamTaskPageState extends State<ExamTaskPage> {
               style: AppTextStyle.caption1.of(context).copyWith(color: colorScheme.primary),
             ),
           ],
+          if (_batchDrafts.isNotEmpty) ...[
+            const SizedBox(height: 10),
+            for (var i = 0; i < _batchDrafts.length; i++) ...[
+              Padding(
+                padding: const EdgeInsets.only(bottom: 6),
+                child: GestureDetector(
+                  onTap: () => setState(() {
+                    if (_batchSelected.contains(i)) {
+                      _batchSelected.remove(i);
+                    } else {
+                      _batchSelected.add(i);
+                    }
+                  }),
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                    decoration: ShapeDecoration(
+                      color: SurfaceLevel.block.colorOf(colorScheme),
+                      shape: AppShape.all(12),
+                    ),
+                    child: Row(
+                      children: [
+                        Checkbox(
+                          value: _batchSelected.contains(i),
+                          onChanged: (_) => setState(() {
+                            if (_batchSelected.contains(i)) {
+                              _batchSelected.remove(i);
+                            } else {
+                              _batchSelected.add(i);
+                            }
+                          }),
+                        ),
+                        const SizedBox(width: 6),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Row(
+                                children: [
+                                  HitTag(
+                                    label: _batchDrafts[i].kind == 'exam'
+                                        ? '考试'
+                                        : _batchDrafts[i].category,
+                                    color: _batchDrafts[i].kind == 'exam'
+                                        ? hitAmber
+                                        : hitPrimaryText(context),
+                                  ),
+                                  const SizedBox(width: 6),
+                                  Expanded(
+                                    child: Text(
+                                      _batchDrafts[i].title,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: AppTextStyle.caption1
+                                          .of(context, emphasized: true)
+                                          .copyWith(color: colorScheme.onSurface),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                              if (_batchDrafts[i].dateText.isNotEmpty ||
+                                  _batchDrafts[i].location.isNotEmpty) ...[
+                                const SizedBox(height: 2),
+                                Text(
+                                  [
+                                    _batchDrafts[i].dateText,
+                                    _batchDrafts[i].timeText,
+                                    _batchDrafts[i].location,
+                                  ].where((s) => s.isNotEmpty).join(' · '),
+                                  style: AppTextStyle.caption2
+                                      .of(context)
+                                      .copyWith(color: colorScheme.onSurfaceVariant),
+                                ),
+                              ],
+                            ],
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            ],
+            SizedBox(
+              width: double.infinity,
+              child: FilledButton(
+                onPressed: _saveSelectedBatch,
+                child: Text('批量保存已选 (${_batchSelected.length}/${_batchDrafts.length})'),
+              ),
+            ),
+          ],
           const SizedBox(height: 8),
           Row(
             children: [
@@ -539,7 +779,7 @@ class _ExamTaskPageState extends State<ExamTaskPage> {
               Expanded(
                 child: FilledButton(
                   onPressed: _smartParsing ? null : _runSmartParse,
-                  child: Text(_smartParsing ? '解析中…' : '✨ 智能解析并填充'),
+                  child: Text(_smartParsing ? '解析中…' : '✨ 智能解析（支持多条批量）'),
                 ),
               ),
             ],
@@ -575,7 +815,7 @@ class _ExamTaskPageState extends State<ExamTaskPage> {
                     padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
                     decoration: ShapeDecoration(
                       color: _newTaskCategory == cat
-                          ? colorScheme.primary
+                          ? hitPrimaryFill(context)
                           : SurfaceLevel.block.colorOf(colorScheme),
                       shape: AppShape.all(12),
                     ),
@@ -583,7 +823,7 @@ class _ExamTaskPageState extends State<ExamTaskPage> {
                       cat,
                       style: AppTextStyle.caption1.of(context).copyWith(
                             color: _newTaskCategory == cat
-                                ? colorScheme.onPrimary
+                                ? const Color(0xFFFFFFFF)
                                 : colorScheme.onSurfaceVariant,
                           ),
                     ),
@@ -675,38 +915,6 @@ class _ExamTaskPageState extends State<ExamTaskPage> {
             ],
           ),
         ],
-      ),
-    );
-  }
-}
-
-class _SegTab extends StatelessWidget {
-  const _SegTab({required this.label, required this.active, required this.onTap});
-
-  final String label;
-  final bool active;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    final colorScheme = context.colorScheme;
-    return GestureDetector(
-      onTap: onTap,
-      child: Container(
-        height: 38,
-        alignment: Alignment.center,
-        decoration: ShapeDecoration(
-          color: active ? colorScheme.primary : SurfaceLevel.card.colorOf(colorScheme),
-          shape: AppShape.all(14),
-        ),
-        child: Text(
-          label,
-          maxLines: 1,
-          overflow: TextOverflow.ellipsis,
-          style: AppTextStyle.footnote
-              .of(context, emphasized: active)
-              .copyWith(color: active ? colorScheme.onPrimary : colorScheme.onSurfaceVariant),
-        ),
       ),
     );
   }

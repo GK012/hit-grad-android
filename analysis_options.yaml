@@ -3,3 +3,4 @@ analyzer:
     - packages/**
     - build/**
     - android/**
+    - ios/**

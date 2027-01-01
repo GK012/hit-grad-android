@@ -3,6 +3,7 @@ import 'package:prism_ui/icons/icons.dart';
 import 'package:prism_ui/prism_ui.dart';
 
 import '../data/models.dart';
+import '../data/research_models.dart';
 import '../icons/app_glyphs.dart';
 import '../services/campus_map.dart';
 import '../services/storage.dart';
@@ -47,10 +48,12 @@ class _CourseSheetState extends State<_CourseSheet> {
   }
 
   Future<void> _ensureWeather({bool forceRefresh = false}) async {
-    if (!forceRefresh && (HitWeatherService.getCached() != null || _weatherRequested)) return;
-    _weatherRequested = true;
     final store = AppStore.instance;
-    await HitWeatherService.fetchHarbinCampusWeather(
+    final cityKey = ResearchHubHelper.effectiveWeatherCityKey(store.profile);
+    if (!forceRefresh && (HitWeatherService.getCached(cityKey) != null || _weatherRequested)) return;
+    _weatherRequested = true;
+    await HitWeatherService.fetchCityWeather(
+      cityKey,
       forceRefresh: forceRefresh,
       demoMode: store.session?.demoMode == true,
     );
@@ -124,7 +127,9 @@ class _CourseDetailBody extends StatelessWidget {
     final curWeek = GradTimeUtils.currentWeek(timetable);
     final progress = courseProgressOf(course, curWeek <= 0 ? 1 : curWeek);
     final building = HitCampusMap.matchBuilding(course.classroom);
-    final forecast = HitWeatherService.getCached();
+    final cityKey = ResearchHubHelper.effectiveWeatherCityKey(store.profile);
+    final cityPreset = findWeatherCity(cityKey);
+    final forecast = HitWeatherService.getCached(cityKey);
     final beginIdx = (course.beginSection - 1).clamp(0, 11);
     final endIdx = (course.endSection() - 1).clamp(beginIdx, 11);
     final pStart = officialPeriods[beginIdx];
@@ -150,7 +155,7 @@ class _CourseDetailBody extends StatelessWidget {
       if (idx >= 0) {
         timetable.courses[idx] = updated;
         timetable.updatedAt = DateTime.now().millisecondsSinceEpoch;
-        await store.upsertTimetable(timetable);
+        await store.upsertTimetable(timetable, preserveOldManual: false);
         if (context.mounted) showHitToast(context, '已切换课程卡片配色', level: BannerLevel.success);
       }
     }
@@ -159,14 +164,18 @@ class _CourseDetailBody extends StatelessWidget {
       final ok = await showHitConfirm(
         context,
         title: '删除课程',
-        message: '确定删除「${course.name}」吗？该操作不可撤销。',
+        message: '确定删除「${course.name}」吗？删除前将自动保留历史快照，随时可在课表顶部回滚。',
         confirmText: '删除',
         destructive: true,
       );
       if (!ok) return;
       timetable.courses.removeWhere((c) => c.id == course.id);
       timetable.updatedAt = DateTime.now().millisecondsSinceEpoch;
-      await store.upsertTimetable(timetable);
+      await store.upsertTimetable(
+        timetable,
+        preserveOldManual: false,
+        historyAction: '删除「${course.name}」',
+      );
       if (context.mounted) {
         Navigator.of(context).maybePop();
       }
@@ -240,14 +249,14 @@ class _CourseDetailBody extends StatelessWidget {
             children: [
               Expanded(
                 child: _Badge(
-                  circleText: course.teacher.isNotEmpty ? course.teacher.substring(0, 1) : '师',
+                  circleText: firstGrapheme(course.teacher, fallback: '师'),
                   label: course.teacher.isNotEmpty ? course.teacher : '教师待定',
                   bg: const Color(0xFF9333EA),
                 ),
               ),
               Expanded(
                 child: _Badge(
-                  circleText: course.classroom.isNotEmpty ? course.classroom.substring(0, 1) : '室',
+                  circleText: firstGrapheme(course.classroom, fallback: '室'),
                   label: course.classroom.isNotEmpty ? course.classroom : '教室待定',
                   bg: const Color(0xFF2563EB),
                   onTap: course.classroom.isNotEmpty ? () => _navigate(context, course.classroom) : null,
@@ -289,7 +298,7 @@ class _CourseDetailBody extends StatelessWidget {
                       ),
                       const Spacer(),
                       Text(
-                        '哈尔滨校区',
+                        forecast?.campusName ?? cityPreset.name,
                         style: AppTextStyle.caption2
                             .of(context)
                             .copyWith(color: colorScheme.onSurfaceVariant),
@@ -330,7 +339,7 @@ class _CourseDetailBody extends StatelessWidget {
                     GestureDetector(
                       onTap: onRetryWeather,
                       child: Text(
-                        '正在获取哈尔滨校区逐小时天气…（点击重试）',
+                        '正在获取${cityPreset.name}逐小时天气…（点击重试）',
                         style: AppTextStyle.footnote
                             .of(context)
                             .copyWith(color: colorScheme.onSurfaceVariant),
@@ -593,17 +602,38 @@ class _WeatherCell extends StatelessWidget {
 
 // ==================== 手动添加 / 编辑课程 ====================
 
-Future<void> showAddCourseSheet(BuildContext context, {GradCourse? editing}) {
+Future<void> showAddCourseSheet(
+  BuildContext context, {
+  GradCourse? editing,
+  int? initialDay,
+  int? initialBegin,
+  int? initialWeek,
+}) {
   return showSheet<void>(
     context: context,
-    builder: (sheetContext) => _AddCourseSheet(editing: editing, hostContext: context),
+    builder: (sheetContext) => _AddCourseSheet(
+      editing: editing,
+      initialDay: initialDay,
+      initialBegin: initialBegin,
+      initialWeek: initialWeek,
+      hostContext: context,
+    ),
   );
 }
 
 class _AddCourseSheet extends StatefulWidget {
-  const _AddCourseSheet({this.editing, required this.hostContext});
+  const _AddCourseSheet({
+    this.editing,
+    this.initialDay,
+    this.initialBegin,
+    this.initialWeek,
+    required this.hostContext,
+  });
 
   final GradCourse? editing;
+  final int? initialDay;
+  final int? initialBegin;
+  final int? initialWeek;
   final BuildContext hostContext;
 
   @override
@@ -626,12 +656,13 @@ class _AddCourseSheetState extends State<_AddCourseSheet> {
     _name = TextEditingController(text: e?.name ?? '');
     _room = TextEditingController(text: e?.classroom ?? '');
     _teacher = TextEditingController(text: e?.teacher ?? '');
+    final defaultWeeks = widget.initialWeek != null ? '${widget.initialWeek}' : '1-16';
     _weeks = TextEditingController(
-      text: e != null ? e.weeksText().replaceAll(RegExp(r'周$'), '') : '1-16',
+      text: e != null ? e.weeksText().replaceAll(RegExp(r'周$'), '') : defaultWeeks,
     );
-    _day = e?.dayOfWeek ?? (DateTime.now().weekday.clamp(1, 7));
-    _begin = e?.beginSection ?? 1;
-    _count = e?.sectionCount ?? 2;
+    _day = (e?.dayOfWeek ?? widget.initialDay ?? DateTime.now().weekday).clamp(1, 7);
+    _begin = (e?.beginSection ?? widget.initialBegin ?? 1).clamp(1, 12);
+    _count = (e?.sectionCount ?? 2).clamp(1, 13 - _begin);
   }
 
   @override
@@ -649,9 +680,9 @@ class _AddCourseSheetState extends State<_AddCourseSheet> {
       showHitToast(context, '请输入课程名称', level: BannerLevel.warning);
       return;
     }
-    final weeks = GradTimeUtils.parseSimpleWeeks(_weeks.text);
+    final weeks = GradTimeUtils.parseSimpleWeeks(_weeks.text, allowOddEven: true);
     if (weeks.isEmpty) {
-      showHitToast(context, '周次格式示例：1-16 或 1,3,5-8', level: BannerLevel.warning);
+      showHitToast(context, '周次格式示例：1-16、1-16单 或 1,3,5-8', level: BannerLevel.warning);
       return;
     }
     final store = AppStore.instance;
@@ -695,7 +726,11 @@ class _AddCourseSheetState extends State<_AddCourseSheet> {
       ));
     }
     tt.updatedAt = DateTime.now().millisecondsSinceEpoch;
-    await store.upsertTimetable(tt);
+    await store.upsertTimetable(
+      tt,
+      preserveOldManual: false,
+      historyAction: editing != null ? '编辑「$name」' : '添加「$name」',
+    );
     if (!mounted) return;
     Navigator.of(context).maybePop();
     if (widget.hostContext.mounted) {
@@ -718,11 +753,34 @@ class _AddCourseSheetState extends State<_AddCourseSheet> {
           const HitSheetGrabber(),
           const SizedBox(height: 16),
           Text(
-            editing != null ? '编辑课程 / 组会' : '手动添加课程 / 组会',
+            editing != null ? '编辑课程 / 组会' : '手动添加课程 / 个人日程',
             style: AppTextStyle.title3
                 .of(context, emphasized: true)
                 .copyWith(color: colorScheme.onSurface),
           ),
+          if (editing == null) ...[
+            const SizedBox(height: 8),
+            Wrap(
+              spacing: 6,
+              runSpacing: 6,
+              children: [
+                for (final preset in const [
+                  ('课题组组会', '实验室会议室', '导师'),
+                  ('实验室轮班', '科研楼', ''),
+                  ('图书馆自习', '一校区图书馆', ''),
+                  ('导师讨论', '办公室', '导师'),
+                ])
+                  GestureDetector(
+                    onTap: () => setState(() {
+                      _name.text = preset.$1;
+                      if (_room.text.isEmpty) _room.text = preset.$2;
+                      if (_teacher.text.isEmpty && preset.$3.isNotEmpty) _teacher.text = preset.$3;
+                    }),
+                    child: HitTag(label: preset.$1, color: hitPrimaryText(context)),
+                  ),
+              ],
+            ),
+          ],
           const SizedBox(height: 12),
           HitTextField(controller: _name, hintText: '课程名称（如：课题组周会 / 矩阵分析）'),
           const SizedBox(height: 10),
@@ -816,14 +874,14 @@ class _ChoicePill extends StatelessWidget {
       child: Container(
         padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
         decoration: ShapeDecoration(
-          color: active ? colorScheme.primary : SurfaceLevel.block.colorOf(colorScheme),
+          color: active ? hitPrimaryFill(context) : SurfaceLevel.block.colorOf(colorScheme),
           shape: AppShape.all(999),
         ),
         child: Text(
           label,
           style: AppTextStyle.footnote
               .of(context, emphasized: active)
-              .copyWith(color: active ? colorScheme.onPrimary : colorScheme.onSurfaceVariant),
+              .copyWith(color: active ? const Color(0xFFFFFFFF) : colorScheme.onSurfaceVariant),
         ),
       ),
     );

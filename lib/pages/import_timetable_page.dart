@@ -282,7 +282,7 @@ class _ImportTimetablePageState extends State<ImportTimetablePage> {
         );
       },
     );
-    controller.dispose();
+    disposeControllersAfterSheet([controller]);
     if (picked != null) {
       setState(() => _startTimeMs = GradTimeUtils.mondayMsOf(picked.millisecondsSinceEpoch));
     }
@@ -381,7 +381,10 @@ class _ImportTimetablePageState extends State<ImportTimetablePage> {
       courses: courses,
       updatedAt: DateTime.now().millisecondsSinceEpoch,
     );
-    await AppStore.instance.upsertTimetable(tt);
+    await AppStore.instance.upsertTimetable(
+      tt,
+      historyAction: '教务导入 ${term.name}',
+    );
     if (!mounted) return;
     showHitToast(context, '成功导入 ${courses.length} 条研究生课程！', level: BannerLevel.success);
     Navigator.of(context).maybePop();

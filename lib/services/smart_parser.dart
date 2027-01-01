@@ -270,4 +270,160 @@ class SmartScheduleParser {
 
   static String _formatYmd(DateTime d) =>
       '${d.year}-${d.month.toString().padLeft(2, '0')}-${d.day.toString().padLeft(2, '0')}';
+
+  /// 将多行/多条群消息、DDL 清单或考表拆分为批量日程草稿。
+  static List<SmartScheduleDraft> parseBatchLocally(
+    String rawText, {
+    int? nowMs,
+    String preferredKind = '',
+  }) {
+    final text = rawText.replaceAll('\r', '\n').trim();
+    if (text.isEmpty) return const [];
+    final segments = _splitBatchSegments(text);
+    final drafts = <SmartScheduleDraft>[];
+    final seen = <String>{};
+    for (final seg in segments) {
+      final d = parseLocally(seg, nowMs: nowMs, preferredKind: preferredKind);
+      if (d.title.trim().isEmpty) continue;
+      final sig = '${d.kind}|${d.title}|${d.dateText}|${d.timeText}';
+      if (seen.add(sig)) {
+        drafts.add(d);
+      }
+    }
+    if (drafts.isEmpty) {
+      final single = parseLocally(text, nowMs: nowMs, preferredKind: preferredKind);
+      if (single.title.trim().isNotEmpty) drafts.add(single);
+    }
+    return drafts;
+  }
+
+  static List<String> _splitBatchSegments(String text) {
+    final lines = text
+        .split(RegExp(r'\n+'))
+        .map((l) => l.replaceFirst(RegExp(r'^\s*(?:[\-\*•·]|(?:\d{1,2}|[一二三四五六七八九十])[.、)）])\s*'), '').trim())
+        .where((l) => l.length >= 4)
+        .toList();
+    if (lines.length >= 2) return lines;
+    final bySemicolon = text
+        .split(RegExp(r'[；;]+'))
+        .map((s) => s.trim())
+        .where((s) => s.length >= 4)
+        .toList();
+    if (bySemicolon.length >= 2) return bySemicolon;
+    return [text];
+  }
+
+  static Future<List<SmartScheduleDraft>> parseBatchWithAiOrLocal(
+    String rawText,
+    MarketAiConfig? config, {
+    int? nowMs,
+    String preferredKind = '',
+  }) async {
+    final now = DateTime.fromMillisecondsSinceEpoch(
+      nowMs ?? DateTime.now().millisecondsSinceEpoch,
+    );
+    final localList = parseBatchLocally(
+      rawText,
+      nowMs: now.millisecondsSinceEpoch,
+      preferredKind: preferredKind,
+    );
+    if (config == null || !config.hasAiReady() || rawText.trim().length < 6) {
+      return localList;
+    }
+
+    final todayStr = _formatYmd(now);
+    const weekdays = ['周一', '周二', '周三', '周四', '周五', '周六', '周日'];
+    final todayDow = weekdays[now.weekday - 1];
+    final sysPrompt = '你是哈工大研究生批量日程提取助手。今天是 $todayStr（$todayDow）。'
+        '请将用户输入的一段或多条通知/DDL/考试安排拆解为严格 JSON 数组（只输出 JSON 数组，不要输出任何额外解释）：'
+        '[{"kind":"exam或task","title":"简短标题","category":"科研/组会/论文/作业/考试之一",'
+        '"dateText":"YYYY-MM-DD或空","timeText":"HH:MM-HH:MM或HH:MM或空","location":"教学楼教室或空","seat":"座位号或空","note":"补充要点或空"}]';
+    final cleanBase = config.baseUrl.trim().replaceAll(RegExp(r'/+$'), '');
+    final endpoint = cleanBase.endsWith('/chat/completions')
+        ? cleanBase
+        : '$cleanBase/chat/completions';
+    final trimmedInput = rawText.trim();
+    final payload = {
+      'model': config.model.trim(),
+      'temperature': 0.1,
+      'messages': [
+        {'role': 'system', 'content': sysPrompt},
+        {
+          'role': 'user',
+          'content': trimmedInput.length > 2400 ? trimmedInput.substring(0, 2400) : trimmedInput,
+        },
+      ],
+    };
+    try {
+      final resp = await http
+          .post(
+            Uri.parse(endpoint),
+            headers: {
+              'Content-Type': 'application/json',
+              'Authorization': 'Bearer ${config.apiKey.trim()}',
+            },
+            body: jsonEncode(payload),
+          )
+          .timeout(const Duration(seconds: 20));
+      if (resp.statusCode >= 200 && resp.statusCode < 300) {
+        final body = utf8.decode(resp.bodyBytes, allowMalformed: true);
+        final parsed = _parseBatchAiReply(body, preferredKind);
+        if (parsed.isNotEmpty) return parsed;
+      }
+    } catch (_) {}
+    return localList;
+  }
+
+  static List<SmartScheduleDraft> _parseBatchAiReply(
+    String respBody,
+    String preferredKind,
+  ) {
+    try {
+      final root = jsonDecode(respBody);
+      if (root is! Map) return const [];
+      final choices = root['choices'];
+      if (choices is! List || choices.isEmpty) return const [];
+      final first = choices[0];
+      if (first is! Map) return const [];
+      final msg = first['message'];
+      var content = msg is Map ? (msg['content']?.toString() ?? '') : '';
+      content = content
+          .replaceAll(RegExp(r'<think>[\s\S]*?<\/think>', caseSensitive: false), '')
+          .trim();
+      final fence = RegExp(r'```(?:json)?\s*([\s\S]*?)```', caseSensitive: false).firstMatch(content);
+      if (fence != null) content = fence.group(1)!.trim();
+      final aStart = content.indexOf('[');
+      final aEnd = content.lastIndexOf(']');
+      if (aStart < 0 || aEnd <= aStart) return const [];
+      final arr = jsonDecode(content.substring(aStart, aEnd + 1));
+      if (arr is! List) return const [];
+      final out = <SmartScheduleDraft>[];
+      for (final item in arr) {
+        if (item is! Map) continue;
+        final title = (item['title']?.toString() ?? '').trim();
+        if (title.isEmpty) continue;
+        final d = SmartScheduleDraft();
+        final rawKind = (item['kind']?.toString() ?? '').trim().toLowerCase();
+        d.kind = preferredKind.isNotEmpty
+            ? preferredKind
+            : (rawKind == 'exam' ? 'exam' : 'task');
+        d.title = title;
+        final cat = (item['category']?.toString() ?? '').trim();
+        d.category = ['科研', '组会', '论文', '作业', '考试'].contains(cat)
+            ? cat
+            : (d.kind == 'exam' ? '考试' : '科研');
+        d.dateText = (item['dateText']?.toString() ?? '').trim();
+        d.timeText = (item['timeText']?.toString() ?? '').trim();
+        d.location = (item['location']?.toString() ?? '').trim();
+        d.seat = (item['seat']?.toString() ?? '').trim();
+        d.note = (item['note']?.toString() ?? '').trim();
+        d.usedAi = true;
+        d.summaryTip = 'BYOK AI 批量解析';
+        out.add(d);
+      }
+      return out;
+    } catch (_) {
+      return const [];
+    }
+  }
 }

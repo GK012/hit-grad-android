@@ -1,3 +1,5 @@
+import 'dart:io' show Platform;
+
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:prism_ui/icons/icons.dart';
@@ -32,6 +34,15 @@ class _ProfilePageState extends State<ProfilePage> {
   final _customBaseCtrl = TextEditingController();
   final _schoolAdvisorCtrl = TextEditingController();
   final _enterpriseAdvisorCtrl = TextEditingController();
+
+  @override
+  void initState() {
+    super.initState();
+    final p = AppStore.instance.profile;
+    _customBaseCtrl.text = p.customBaseName;
+    _schoolAdvisorCtrl.text = p.schoolAdvisor;
+    _enterpriseAdvisorCtrl.text = p.enterpriseAdvisor;
+  }
 
   @override
   void dispose() {
@@ -206,13 +217,13 @@ class _ProfilePageState extends State<ProfilePage> {
         );
       },
     );
-    controller.dispose();
+    disposeControllersAfterSheet([controller]);
     if (picked == null || !mounted) return;
     final store = AppStore.instance;
     final current = store.activeTimetable;
     if (current == null) return;
     current.startTimeMs = GradTimeUtils.mondayMsOf(picked.millisecondsSinceEpoch);
-    await store.upsertTimetable(current);
+    await store.upsertTimetable(current, preserveOldManual: false, historyAction: '调整开学日期');
     if (mounted) showHitToast(context, '已调整开学日期', level: BannerLevel.success);
   }
 
@@ -246,58 +257,66 @@ class _ProfilePageState extends State<ProfilePage> {
             ],
           ),
           body: ListView(
-            padding: EdgeInsets.fromLTRB(16, topInset + 4, 16, 132),
+            padding: EdgeInsets.fromLTRB(
+              16,
+              topInset + 4,
+              16,
+              NavigationDock.insetOf(context) + 24,
+            ),
             children: [
               // 个人资料卡
               HitCard(
                 padding: const EdgeInsets.all(18),
-                child: Row(
-                  children: [
-                    Container(
-                      width: 56,
-                      height: 56,
-                      alignment: Alignment.center,
-                      decoration: BoxDecoration(color: colorScheme.primary, shape: BoxShape.circle),
-                      child: Text(
-                        session?.studentName.isNotEmpty == true
-                            ? session!.studentName.substring(0, 1)
-                            : '研',
-                        style: AppTextStyle.title2
-                            .of(context, emphasized: true)
-                            .copyWith(color: colorScheme.onPrimary),
+                child: Builder(builder: (context) {
+                  final displayName = appearance.nickname.trim().isNotEmpty
+                      ? appearance.nickname.trim()
+                      : (loggedIn
+                          ? (session.studentName.isNotEmpty ? session.studentName : '本部研究生')
+                          : '哈工大研究生');
+                  return Row(
+                    children: [
+                      Container(
+                        width: 56,
+                        height: 56,
+                        alignment: Alignment.center,
+                        decoration: BoxDecoration(color: hitPrimaryFill(context), shape: BoxShape.circle),
+                        child: Text(
+                          firstGrapheme(displayName),
+                          style: AppTextStyle.title2
+                              .of(context, emphasized: true)
+                              .copyWith(color: const Color(0xFFFFFFFF)),
+                        ),
                       ),
-                    ),
-                    const SizedBox(width: 14),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            loggedIn
-                                ? (session.studentName.isNotEmpty ? session.studentName : '本部研究生')
-                                : '哈工大研究生',
-                            style: AppTextStyle.title2
-                                .of(context, emphasized: true)
-                                .copyWith(color: colorScheme.onSurface),
-                          ),
-                          const SizedBox(height: 3),
-                          Text(
-                            loggedIn
-                                ? '学号：${session.studentId.isNotEmpty ? session.studentId : '已连接'} · 哈尔滨工业大学（本部）'
-                                : '未登录教务 · 可在工作台登录或体验示例数据',
-                            style: AppTextStyle.footnote
-                                .of(context)
-                                .copyWith(color: colorScheme.onSurfaceVariant),
-                          ),
-                        ],
+                      const SizedBox(width: 14),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              displayName,
+                              style: AppTextStyle.title2
+                                  .of(context, emphasized: true)
+                                  .copyWith(color: colorScheme.onSurface),
+                            ),
+                            const SizedBox(height: 3),
+                            Text(
+                              loggedIn
+                                  ? '学号：${session.studentId.isNotEmpty ? session.studentId : '已连接'} · 哈尔滨工业大学（本部）'
+                                  : '未登录教务 · 可在工作台登录或体验示例数据',
+                              style: AppTextStyle.footnote
+                                  .of(context)
+                                  .copyWith(color: colorScheme.onSurfaceVariant),
+                            ),
+                          ],
+                        ),
                       ),
-                    ),
-                    HitTag(
-                      label: demo ? '本地示例' : (loggedIn ? '已登录' : '本地模式'),
-                      color: demo ? hitTeal : (loggedIn ? hitGreen : colorScheme.onSurfaceVariant),
-                    ),
-                  ],
-                ),
+                      HitTag(
+                        label: demo ? '本地示例' : (loggedIn ? '已登录' : '本地模式'),
+                        color: demo ? hitTeal : (loggedIn ? hitGreen : colorScheme.onSurfaceVariant),
+                      ),
+                    ],
+                  );
+                }),
               ),
 
               const SectionHeader(
@@ -306,15 +325,6 @@ class _ProfilePageState extends State<ProfilePage> {
               ),
               Builder(builder: (context) {
                 final profile = store.profile;
-                if (_customBaseCtrl.text.isEmpty && profile.customBaseName.isNotEmpty) {
-                  _customBaseCtrl.text = profile.customBaseName;
-                }
-                if (_schoolAdvisorCtrl.text.isEmpty && profile.schoolAdvisor.isNotEmpty) {
-                  _schoolAdvisorCtrl.text = profile.schoolAdvisor;
-                }
-                if (_enterpriseAdvisorCtrl.text.isEmpty && profile.enterpriseAdvisor.isNotEmpty) {
-                  _enterpriseAdvisorCtrl.text = profile.enterpriseAdvisor;
-                }
                 return HitCard(
                   padding: const EdgeInsets.all(16),
                   child: Column(
@@ -846,7 +856,7 @@ class _ProfilePageState extends State<ProfilePage> {
                     const HitDivider(indent: 14),
                     _ActionRow(
                       title: '关于工大研助手',
-                      subtitle: 'v1.4.1 (Android) · 非官方声明、联系开发者与备案信息',
+                      subtitle: 'v1.5.0 (${Platform.isIOS ? 'iOS' : 'Android'}) · 非官方声明、联系开发者与备案信息',
                       onTap: () => pushHitPage<void>(context, const AboutPage()),
                     ),
                   ],
@@ -865,7 +875,7 @@ class _ProfilePageState extends State<ProfilePage> {
               const SizedBox(height: 18),
               Center(
                 child: Text(
-                  '工大研助手 Android · 本地优先存储',
+                  '工大研助手 ${Platform.isIOS ? 'iOS' : 'Android'} · 本地优先存储',
                   style: AppTextStyle.caption1.of(context).copyWith(color: colorScheme.onSurfaceVariant),
                 ),
               ),
@@ -893,7 +903,7 @@ class _PillToggle extends StatelessWidget {
         height: 38,
         alignment: Alignment.center,
         decoration: ShapeDecoration(
-          color: active ? colorScheme.primary : SurfaceLevel.block.colorOf(colorScheme),
+          color: active ? hitPrimaryFill(context) : SurfaceLevel.block.colorOf(colorScheme),
           shape: AppShape.all(16),
         ),
         child: Text(
@@ -902,7 +912,7 @@ class _PillToggle extends StatelessWidget {
           overflow: TextOverflow.ellipsis,
           style: AppTextStyle.footnote
               .of(context, emphasized: active)
-              .copyWith(color: active ? colorScheme.onPrimary : colorScheme.onSurfaceVariant),
+              .copyWith(color: active ? const Color(0xFFFFFFFF) : colorScheme.onSurfaceVariant),
         ),
       ),
     );

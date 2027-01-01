@@ -9,6 +9,7 @@ import '../services/calendar_service.dart';
 import '../services/storage.dart';
 import '../theme.dart';
 import '../widgets/common.dart';
+import '../widgets/hit_segmented_control.dart';
 import 'web_browser_page.dart';
 
 class ResearchHubPage extends StatefulWidget {
@@ -316,8 +317,7 @@ class _ResearchHubPageState extends State<ResearchHubPage> {
         },
       ),
     );
-    dateCtrl.dispose();
-    noteCtrl.dispose();
+    disposeControllersAfterSheet([dateCtrl, noteCtrl]);
   }
 
   Future<void> _showAddMilestoneSheet() async {
@@ -381,10 +381,7 @@ class _ResearchHubPageState extends State<ResearchHubPage> {
         );
       },
     );
-    titleCtrl.dispose();
-    stageCtrl.dispose();
-    dateCtrl.dispose();
-    noteCtrl.dispose();
+    disposeControllersAfterSheet([titleCtrl, stageCtrl, dateCtrl, noteCtrl]);
   }
 
   Future<void> _showAddTalkSheet() async {
@@ -450,10 +447,7 @@ class _ResearchHubPageState extends State<ResearchHubPage> {
         );
       },
     );
-    titleCtrl.dispose();
-    dateCtrl.dispose();
-    speakerCtrl.dispose();
-    locCtrl.dispose();
+    disposeControllersAfterSheet([titleCtrl, dateCtrl, speakerCtrl, locCtrl]);
   }
 
   Future<void> _showAddOutputSheet() async {
@@ -554,13 +548,15 @@ class _ResearchHubPageState extends State<ResearchHubPage> {
         },
       ),
     );
-    titleCtrl.dispose();
-    venueCtrl.dispose();
-    rankCtrl.dispose();
-    absCtrl.dispose();
-    fullCtrl.dispose();
-    rebCtrl.dispose();
-    noteCtrl.dispose();
+    disposeControllersAfterSheet([
+      titleCtrl,
+      venueCtrl,
+      rankCtrl,
+      absCtrl,
+      fullCtrl,
+      rebCtrl,
+      noteCtrl,
+    ]);
   }
 
   Future<void> _showPresetPickerSheet() async {
@@ -735,11 +731,7 @@ class _ResearchHubPageState extends State<ResearchHubPage> {
         );
       },
     );
-    periodCtrl.dispose();
-    dateCtrl.dispose();
-    workCtrl.dispose();
-    issueCtrl.dispose();
-    feedbackCtrl.dispose();
+    disposeControllersAfterSheet([periodCtrl, dateCtrl, workCtrl, issueCtrl, feedbackCtrl]);
   }
 
   Future<void> _showAddReimbSheet() async {
@@ -831,15 +823,11 @@ class _ResearchHubPageState extends State<ResearchHubPage> {
         },
       ),
     );
-    titleCtrl.dispose();
-    amtCtrl.dispose();
-    dateCtrl.dispose();
-    voucherCtrl.dispose();
+    disposeControllersAfterSheet([titleCtrl, amtCtrl, dateCtrl, voucherCtrl]);
   }
 
   @override
   Widget build(BuildContext context) {
-    final cs = context.colorScheme;
     final store = AppStore.instance;
     final topInset = MediaQuery.paddingOf(context).top + pageToolbarHeight;
 
@@ -871,42 +859,19 @@ class _ResearchHubPageState extends State<ResearchHubPage> {
                   style: AppTextStyle.caption1.of(context, emphasized: true).copyWith(color: hitPrimaryText(context)),
                 ),
               ),
-              // 4-Segment Control: 0=培养轴, 1=报告, 2=成果DDL, 3=实践报销
-              Container(
-                padding: const EdgeInsets.all(3),
-                decoration: ShapeDecoration(
-                  color: SurfaceLevel.block.colorOf(cs),
-                  shape: AppShape.all(13),
-                ),
-                child: Row(
-                  children: [
-                    for (final seg in const [(0, '培养轴'), (1, '报告'), (2, '成果DDL'), (3, '实践报销')])
-                      Expanded(
-                        child: GestureDetector(
-                          onTap: () {
-                            HapticFeedback.selectionClick();
-                            setState(() => _tab = seg.$1);
-                          },
-                          child: Container(
-                            padding: const EdgeInsets.symmetric(vertical: 8),
-                            alignment: Alignment.center,
-                            decoration: _tab == seg.$1
-                                ? ShapeDecoration(
-                                    color: SurfaceLevel.card.colorOf(cs),
-                                    shape: AppShape.all(10),
-                                  )
-                                : null,
-                            child: Text(
-                              seg.$2,
-                              style: AppTextStyle.caption1
-                                  .of(context, emphasized: _tab == seg.$1)
-                                  .copyWith(color: _tab == seg.$1 ? cs.onSurface : cs.onSurfaceVariant),
-                            ),
-                          ),
-                        ),
-                      ),
-                  ],
-                ),
+              // 4-Segment Liquid Glass Control: 0=培养轴, 1=报告, 2=成果DDL, 3=实践报销
+              HitSegmentedControl<int>(
+                value: _tab,
+                onChanged: (v) {
+                  HapticFeedback.selectionClick();
+                  setState(() => _tab = v);
+                },
+                segments: const [
+                  HitSegment(value: 0, label: '培养轴'),
+                  HitSegment(value: 1, label: '报告'),
+                  HitSegment(value: 2, label: '成果DDL'),
+                  HitSegment(value: 3, label: '实践报销'),
+                ],
               ),
               const SizedBox(height: 12),
               if (_tab == 0)

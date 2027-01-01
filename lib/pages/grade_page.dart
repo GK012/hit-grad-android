@@ -4,12 +4,16 @@ import 'package:prism_ui/prism_ui.dart';
 
 import '../data/models.dart';
 import '../icons/app_glyphs.dart';
+import '../services/eas_config.dart';
 import '../services/eas_service.dart';
+import '../services/grade_analysis.dart';
 import '../services/storage.dart';
 import '../theme.dart';
 import '../widgets/common.dart';
+import '../widgets/hit_segmented_control.dart';
 import 'eas_web_bridge_page.dart';
 import 'login_page.dart';
+import 'web_browser_page.dart';
 
 class GradePage extends StatefulWidget {
   const GradePage({super.key});
@@ -24,11 +28,15 @@ class _GradePageState extends State<GradePage> {
   bool _needRelogin = false;
   String _selectedFilter = '全部学期';
   bool _editingGoal = false;
+  bool _useWeightedTrend = true;
+  String _searchQuery = '';
   final _goalCtrl = TextEditingController();
+  final _searchCtrl = TextEditingController();
 
   @override
   void dispose() {
     _goalCtrl.dispose();
+    _searchCtrl.dispose();
     super.dispose();
   }
 
@@ -52,7 +60,7 @@ class _GradePageState extends State<GradePage> {
           ..items = items
           ..includesAllTerms = true
           ..fetchedAt = DateTime.now().millisecondsSinceEpoch;
-        await store.saveGradesCache(result);
+        await store.saveGradesCache(result, trackPrevious: true);
         if (mounted) {
           setState(() => _errorMsg = '');
           showHitToast(
@@ -103,7 +111,7 @@ class _GradePageState extends State<GradePage> {
     try {
       final res = await GradEasService.fetchGrades(session);
       await store.saveSession(session);
-      await store.saveGradesCache(res);
+      await store.saveGradesCache(res, trackPrevious: true);
       if (mounted) setState(() {});
     } on GradEasError catch (e) {
       if (!mounted) return;
@@ -125,7 +133,7 @@ class _GradePageState extends State<GradePage> {
               ..items = items
               ..includesAllTerms = true
               ..fetchedAt = DateTime.now().millisecondsSinceEpoch;
-            await store.saveGradesCache(result);
+            await store.saveGradesCache(result, trackPrevious: true);
             if (mounted) {
               setState(() => _errorMsg = '');
               showHitToast(context,
@@ -194,12 +202,25 @@ class _GradePageState extends State<GradePage> {
           ..sort((a, b) => b.compareTo(a));
         final filters = ['全部学期', ...terms];
         if (!filters.contains(_selectedFilter)) _selectedFilter = '全部学期';
-        final visible = _selectedFilter == '全部学期'
+        final termVisible = _selectedFilter == '全部学期'
             ? allItems
             : allItems.where((g) => g.termName == _selectedFilter).toList();
+        final q = _searchQuery.trim().toLowerCase();
+        final visible = q.isEmpty
+            ? termVisible
+            : termVisible
+                .where((g) =>
+                    g.courseName.toLowerCase().contains(q) ||
+                    g.courseCode.toLowerCase().contains(q) ||
+                    g.courseProperty.toLowerCase().contains(q))
+                .toList();
         final summary = GradEasService.computeGradeSummary(visible);
         final allSummary = GradEasService.computeGradeSummary(allItems);
         final breakdown = GradEasService.computeCreditBreakdown(allItems);
+        final dist = GradeAnalysis.computeDistribution(visible);
+        final trend = GradeAnalysis.computeTermTrend(allItems);
+        final changes = GradeAnalysis.diffGrades(store.prevGradesCache?.items ?? const [], allItems);
+        final changeMap = {for (final c in changes) c.courseKey: c};
         final creditGoal = store.appearance.creditGoal.clamp(1.0, 200.0);
         final loggedIn = session != null && session.isLoggedIn();
         final demo = session?.demoMode == true;
@@ -210,6 +231,14 @@ class _GradePageState extends State<GradePage> {
             title: '成绩与绩点',
             leading: hitBackButton(context),
             actions: [
+              TextButton(
+                onPressed: () => openInAppBrowser(
+                  context,
+                  '研究生教学评价',
+                  '${GradEasUrls.gcourseBase}/',
+                ),
+                child: const Text('教学评价'),
+              ),
               if (loggedIn && !demo)
                 TextButton(
                   onPressed: _loading ? null : _openWebBridgeSync,
@@ -387,7 +416,7 @@ class _GradePageState extends State<GradePage> {
                         spacing: 8,
                         runSpacing: 6,
                         children: [
-                          for (final preset in const [(32.0, '硕士 32 学分'), (18.0, '博士 18 学分'), (14.0, '博士 14 学分')])
+                          for (final preset in const [(32.0, '硕士 32 学分'), (14.0, '博士 14 学分'), (38.0, '直博 38 学分')])
                             GestureDetector(
                               onTap: () {
                                 _goalCtrl.text = preset.$1.toStringAsFixed(0);
@@ -468,6 +497,219 @@ class _GradePageState extends State<GradePage> {
               ),
               const SizedBox(height: 12),
 
+              // 成绩异动检测（较上次同步有新增或分数更正）
+              if (changes.isNotEmpty) ...[
+                HitCard(
+                  padding: const EdgeInsets.all(14),
+                  color: hitGreen.withValues(alpha: isDarkContext(context) ? 0.16 : 0.09),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                        children: [
+                          const HitTag(label: '成绩变动检测', color: hitGreen),
+                          const SizedBox(width: 8),
+                          Text(
+                            '发现 ${changes.length} 项更新',
+                            style: AppTextStyle.footnote
+                                .of(context, emphasized: true)
+                                .copyWith(color: colorScheme.onSurface),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 8),
+                      for (final c in changes.take(5))
+                        Padding(
+                          padding: const EdgeInsets.only(bottom: 4),
+                          child: Text(
+                            '• ${c.label}：${c.courseName}（${c.detail}）',
+                            style: AppTextStyle.caption1
+                                .of(context)
+                                .copyWith(color: colorScheme.onSurface),
+                          ),
+                        ),
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 12),
+              ],
+
+              // 分数段分布可视化
+              if (dist.counted > 0) ...[
+                HitCard(
+                  padding: const EdgeInsets.all(14),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                        children: [
+                          Expanded(
+                            child: Text(
+                              '分数段分布',
+                              style: AppTextStyle.subheadline
+                                  .of(context, emphasized: true)
+                                  .copyWith(color: colorScheme.onSurface),
+                            ),
+                          ),
+                          Text(
+                            '计分 ${dist.counted} 门 · 90+ 占比 ${dist.excellentPct}%',
+                            style: AppTextStyle.caption1
+                                .of(context)
+                                .copyWith(color: colorScheme.onSurfaceVariant),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 12),
+                      Row(
+                        crossAxisAlignment: CrossAxisAlignment.end,
+                        children: [
+                          for (final b in dist.bands)
+                            Expanded(
+                              child: Padding(
+                                padding: const EdgeInsets.symmetric(horizontal: 4),
+                                child: Column(
+                                  children: [
+                                    Text(
+                                      '${b.count}',
+                                      style: AppTextStyle.caption2
+                                          .of(context, emphasized: true)
+                                          .copyWith(color: colorScheme.onSurface),
+                                    ),
+                                    const SizedBox(height: 4),
+                                    Container(
+                                      height: (b.count == 0
+                                              ? 4.0
+                                              : (b.count / dist.maxCount) * 52.0)
+                                          .clamp(4.0, 52.0),
+                                      decoration: ShapeDecoration(
+                                        color: b.color,
+                                        shape: AppShape.all(6),
+                                      ),
+                                    ),
+                                    const SizedBox(height: 5),
+                                    Text(
+                                      b.label,
+                                      style: AppTextStyle.caption2
+                                          .of(context)
+                                          .copyWith(color: colorScheme.onSurfaceVariant),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ),
+                        ],
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 12),
+              ],
+
+              // 跨学期均分趋势（支持加权/算术切换）
+              if (trend.length >= 2) ...[
+                HitCard(
+                  padding: const EdgeInsets.all(14),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                        children: [
+                          Expanded(
+                            child: Text(
+                              '跨学期成绩趋势',
+                              style: AppTextStyle.subheadline
+                                  .of(context, emphasized: true)
+                                  .copyWith(color: colorScheme.onSurface),
+                            ),
+                          ),
+                          SizedBox(
+                            width: 148,
+                            child: HitSegmentedControl<bool>(
+                              value: _useWeightedTrend,
+                              onChanged: (v) => setState(() => _useWeightedTrend = v),
+                              segments: const [
+                                HitSegment(value: true, label: '加权'),
+                                HitSegment(value: false, label: '算术'),
+                              ],
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 12),
+                      for (final pt in trend) ...[
+                        Padding(
+                          padding: const EdgeInsets.only(bottom: 8),
+                          child: Row(
+                            children: [
+                              SizedBox(
+                                width: 68,
+                                child: Text(
+                                  pt.shortLabel,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: AppTextStyle.caption2
+                                      .of(context)
+                                      .copyWith(color: colorScheme.onSurfaceVariant),
+                                ),
+                              ),
+                              Expanded(
+                                child: ClipRRect(
+                                  borderRadius: BorderRadius.circular(999),
+                                  child: SizedBox(
+                                    height: 8,
+                                    child: Stack(
+                                      children: [
+                                        Positioned.fill(
+                                          child: ColoredBox(
+                                            color: colorScheme.outlineVariant
+                                                .withValues(alpha: 0.35),
+                                          ),
+                                        ),
+                                        FractionallySizedBox(
+                                          widthFactor: ((_useWeightedTrend
+                                                      ? pt.weightedAvg
+                                                      : pt.arithmeticAvg) /
+                                                  100.0)
+                                              .clamp(0.0, 1.0),
+                                          child: ColoredBox(color: hitPrimaryFill(context)),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                ),
+                              ),
+                              const SizedBox(width: 8),
+                              SizedBox(
+                                width: 44,
+                                child: Text(
+                                  (_useWeightedTrend ? pt.weightedAvg : pt.arithmeticAvg)
+                                      .toStringAsFixed(1),
+                                  textAlign: TextAlign.right,
+                                  style: AppTextStyle.caption1
+                                      .of(context, emphasized: true)
+                                      .copyWith(color: colorScheme.onSurface),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ],
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 12),
+              ],
+
+              // 课程检索框
+              if (allItems.isNotEmpty) ...[
+                HitTextField(
+                  controller: _searchCtrl,
+                  hintText: '搜索课程名 / 课号 / 课程性质…',
+                  onChanged: (v) => setState(() => _searchQuery = v),
+                ),
+                const SizedBox(height: 10),
+              ],
+
               if (terms.isNotEmpty) ...[
                 SingleChildScrollView(
                   scrollDirection: Axis.horizontal,
@@ -480,7 +722,7 @@ class _GradePageState extends State<GradePage> {
                             padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
                             decoration: ShapeDecoration(
                               color: _selectedFilter == f
-                                  ? colorScheme.primary
+                                  ? hitPrimaryFill(context)
                                   : SurfaceLevel.block.colorOf(colorScheme),
                               shape: AppShape.all(999),
                             ),
@@ -490,7 +732,7 @@ class _GradePageState extends State<GradePage> {
                                   .of(context, emphasized: _selectedFilter == f)
                                   .copyWith(
                                     color: _selectedFilter == f
-                                        ? colorScheme.onPrimary
+                                        ? const Color(0xFFFFFFFF)
                                         : colorScheme.onSurfaceVariant,
                                   ),
                             ),
@@ -556,7 +798,11 @@ class _GradePageState extends State<GradePage> {
                 )
               else
                 for (final g in visible) ...[
-                  _GradeCard(item: g, scoreToGpa: _scoreToGpa),
+                  _GradeCard(
+                    item: g,
+                    scoreToGpa: _scoreToGpa,
+                    change: changeMap[GradeAnalysis.courseIdentity(g)],
+                  ),
                   const SizedBox(height: 8),
                 ],
             ],
@@ -580,19 +826,20 @@ class _SummaryCell extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final colorScheme = context.colorScheme;
     return Column(
       children: [
         Text(
           value,
           style: AppTextStyle.title2
               .of(context, emphasized: true)
-              .copyWith(color: colorScheme.onPrimary),
+              .copyWith(color: const Color(0xFFFFFFFF)),
         ),
         const SizedBox(height: 2),
         Text(
           label,
-          style: AppTextStyle.caption1.of(context).copyWith(color: colorScheme.onPrimary.withValues(alpha: 0.82)),
+          style: AppTextStyle.caption1
+              .of(context)
+              .copyWith(color: const Color(0xD8FFFFFF)),
         ),
       ],
     );
@@ -600,10 +847,11 @@ class _SummaryCell extends StatelessWidget {
 }
 
 class _GradeCard extends StatelessWidget {
-  const _GradeCard({required this.item, required this.scoreToGpa});
+  const _GradeCard({required this.item, required this.scoreToGpa, this.change});
 
   final GradGradeItem item;
   final double Function(double) scoreToGpa;
+  final GradeChangeItem? change;
 
   @override
   Widget build(BuildContext context) {
@@ -621,11 +869,24 @@ class _GradeCard extends StatelessWidget {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text(
-                  item.courseName,
-                  style: AppTextStyle.subheadline
-                      .of(context, emphasized: true)
-                      .copyWith(color: colorScheme.onSurface),
+                Row(
+                  children: [
+                    Flexible(
+                      child: Text(
+                        item.courseName,
+                        style: AppTextStyle.subheadline
+                            .of(context, emphasized: true)
+                            .copyWith(color: colorScheme.onSurface),
+                      ),
+                    ),
+                    if (change != null) ...[
+                      const SizedBox(width: 6),
+                      HitTag(
+                        label: change!.label,
+                        color: change!.label == '新成绩' ? hitGreen : hitAmber,
+                      ),
+                    ],
+                  ],
                 ),
                 const SizedBox(height: 4),
                 Text(

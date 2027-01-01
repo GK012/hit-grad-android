@@ -147,9 +147,15 @@ class BenbuSpendingSummary {
         yesterday: asString(m['yesterday'], '0.00'),
         week: asString(m['week'], '0.00'),
         month: asString(m['month'], '0.00'),
-        daily: m['daily'] is List
-            ? (m['daily'] as List).map((e) => asInt(e)).toList()
-            : List<int>.filled(7, 0),
+        daily: () {
+          final list = m['daily'] is List
+              ? (m['daily'] as List).map((e) => asInt(e)).toList()
+              : <int>[];
+          while (list.length < 7) {
+            list.add(0);
+          }
+          return list.length > 7 ? list.sublist(0, 7) : list;
+        }(),
         rows: m['rows'] is List
             ? (m['rows'] as List).map((e) => CardBillRow.fromJson(asMap(e))).toList()
             : <CardBillRow>[],

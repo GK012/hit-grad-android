@@ -6,6 +6,7 @@ import '../icons/app_glyphs.dart';
 import '../services/campus_map.dart';
 import '../services/storage.dart';
 import '../widgets/common.dart';
+import '../widgets/hit_segmented_control.dart';
 
 const _consentSummary = '欢迎使用「工大研助手」。本应用为非官方校园效率工具，与哈尔滨工业大学官方无隶属关系。\n\n'
     '我们高度重视您的个人信息与隐私安全：\n'
@@ -40,7 +41,7 @@ const _privacySections = <(String, String)>[
     '您随时可以在应用内：\n'
         '• 在「我的」页面退出当前教务登录并清除本地会话；\n'
         '• 在「我的 → 隐私政策与用户协议」点击「清除全部本地数据并撤回同意」，一键删除本应用在设备本地保存的全部课表、待办、考试、成绩缓存与会话记录；\n'
-        '• 卸载本应用将由 Android 系统彻底清除全部本地沙箱数据。'
+        '• 卸载本应用将由手机系统彻底清除全部本地沙箱数据。'
   ),
   (
     '六、联系开发者',
@@ -104,28 +105,17 @@ class _PrivacyPolicyPageState extends State<PrivacyPolicyPage> {
       body: ListView(
         padding: EdgeInsets.fromLTRB(16, topInset + 4, 16, 60),
         children: [
-          Row(
-            children: [
-              Expanded(
-                child: _SegTab(
-                  label: '隐私政策',
-                  active: _activeTab == 0,
-                  onTap: () => setState(() => _activeTab = 0),
-                ),
-              ),
-              const SizedBox(width: 8),
-              Expanded(
-                child: _SegTab(
-                  label: '用户协议',
-                  active: _activeTab == 1,
-                  onTap: () => setState(() => _activeTab = 1),
-                ),
-              ),
+          HitSegmentedControl<int>(
+            value: _activeTab,
+            onChanged: (v) => setState(() => _activeTab = v),
+            segments: const [
+              HitSegment(value: 0, label: '隐私政策'),
+              HitSegment(value: 1, label: '用户协议'),
             ],
           ),
           const SizedBox(height: 12),
           Text(
-            '更新日期：2026-12-16 · 生效日期：2026-12-16',
+            '更新日期：2027-01-02 · 生效日期：2027-01-02',
             style: AppTextStyle.caption1.of(context).copyWith(color: colorScheme.onSurfaceVariant),
           ),
           const SizedBox(height: 12),
@@ -202,36 +192,6 @@ class _PrivacyPolicyPageState extends State<PrivacyPolicyPage> {
             ),
           ),
         ],
-      ),
-    );
-  }
-}
-
-class _SegTab extends StatelessWidget {
-  const _SegTab({required this.label, required this.active, required this.onTap});
-
-  final String label;
-  final bool active;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    final colorScheme = context.colorScheme;
-    return GestureDetector(
-      onTap: onTap,
-      child: Container(
-        height: 36,
-        alignment: Alignment.center,
-        decoration: ShapeDecoration(
-          color: active ? colorScheme.primary : SurfaceLevel.card.colorOf(colorScheme),
-          shape: AppShape.all(14),
-        ),
-        child: Text(
-          label,
-          style: AppTextStyle.footnote
-              .of(context, emphasized: active)
-              .copyWith(color: active ? colorScheme.onPrimary : colorScheme.onSurfaceVariant),
-        ),
       ),
     );
   }

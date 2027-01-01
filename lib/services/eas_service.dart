@@ -471,9 +471,10 @@ class GradEasService {
       return result;
     }
     final filtered = <GradGradeItem>[];
+    final shortYear = term.yearCode.length >= 4 ? term.yearCode.substring(0, 4) : term.yearCode;
     for (final item in parsed) {
       final code = normalizeGradeTerm(item.termName);
-      if (code == term.getCode() || code == '${term.yearCode.substring(0, 4)}${term.termCode}') {
+      if (code == term.getCode() || (shortYear.isNotEmpty && code == '$shortYear${term.termCode}')) {
         filtered.add(item);
       }
     }
@@ -526,7 +527,7 @@ class GradEasService {
 
       if (resp.statusCode >= 200 && resp.statusCode < 300) {
         if (currentBase != GradEasUrls.gcourseBase) {
-          final jsTarget = _extractHtmlRedirect(resp.body);
+          final jsTarget = GradEasUrls.secureBenbuVpnUrl(_extractHtmlRedirect(resp.body));
           if (jsTarget.startsWith('${GradEasUrls.gcourseBase}/')) {
             currentBase = GradEasUrls.gcourseBase;
             final remain = deadline - DateTime.now().millisecondsSinceEpoch;
@@ -633,12 +634,12 @@ class GradEasService {
 
   static String _extractHtmlRedirect(String html) {
     final jsLoc = RegExp(
-            r'''(?:window\.)?location(?:\.href)?\s*=\s*["'](http://gcourse-hit-edu-cn\.vpn\.hit\.edu\.cn:1080/[^"']+)["']''',
+            r'''(?:window\.)?location(?:\.href)?\s*=\s*["'](https?://gcourse-hit-edu-cn\.vpn\.hit\.edu\.cn:1080/[^"']+)["']''',
             caseSensitive: false)
         .firstMatch(html);
     if (jsLoc != null) return jsLoc.group(1)!;
     final meta = RegExp(
-            r'''<meta\b[^>]*content\s*=\s*["'][^"']*url\s*=\s*(http://gcourse-hit-edu-cn\.vpn\.hit\.edu\.cn:1080/[^"';\s]+)''',
+            r'''<meta\b[^>]*content\s*=\s*["'][^"']*url\s*=\s*(https?://gcourse-hit-edu-cn\.vpn\.hit\.edu\.cn:1080/[^"';\s]+)''',
             caseSensitive: false)
         .firstMatch(html);
     return meta != null ? meta.group(1)! : '';
@@ -973,8 +974,21 @@ class GradEasService {
     var numericCredits = 0.0;
     var weightedScoreSum = 0.0;
     var weightedGpaSum = 0.0;
+    final passedSeen = <String>{};
     for (final g in items) {
-      totalCredits += g.credit;
+      final scoreTrim = g.scoreText.trim();
+      final failed = (g.numericScore >= 0 && g.numericScore < 60) ||
+          scoreTrim.contains('不及格') ||
+          scoreTrim.contains('不通过') ||
+          scoreTrim == 'F';
+      if (!failed && g.credit > 0) {
+        final dedupKey = g.courseCode.trim().isNotEmpty
+            ? g.courseCode.trim()
+            : g.courseName.trim();
+        if (dedupKey.isEmpty || passedSeen.add(dedupKey)) {
+          totalCredits += g.credit;
+        }
+      }
       if (g.numericScore >= 0 && g.credit > 0) {
         numericCredits += g.credit;
         weightedScoreSum += g.numericScore * g.credit;

@@ -115,7 +115,12 @@ class _TodayPageState extends State<TodayPage> {
         return PrismScaffold(
           bar: hitAppBar(context, title: '今日'),
           body: ListView(
-            padding: EdgeInsets.fromLTRB(16, topInset + 4, 16, 132),
+            padding: EdgeInsets.fromLTRB(
+              16,
+              topInset + 4,
+              16,
+              NavigationDock.insetOf(context) + 24,
+            ),
             children: [
               // 顶部问候 + 基地/城市天气胶囊
               Padding(
@@ -695,7 +700,7 @@ class _CourseRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final cs = context.colorScheme;
-    final done = slot.status == 'done';
+    final done = slot.status == 'past';
     return Opacity(
       opacity: done ? 0.72 : 1.0,
       child: HitCard(

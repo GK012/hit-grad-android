@@ -339,8 +339,11 @@ class HitPeopleService {
             'id=${Uri.encodeQueryComponent(card.id)}&lang=zh',
           )
         : Future.value('');
-    final pageFuture = card.urlSlug.isNotEmpty
-        ? _getText('$_base/${Uri.encodeComponent(card.urlSlug)}')
+    final cleanSlug = card.urlSlug.trim().replaceFirst(RegExp(r'^/+'), '');
+    final pageFuture = cleanSlug.isNotEmpty
+        ? _getText(
+            '$_base/${cleanSlug.split('/').map(Uri.encodeComponent).join('/')}',
+          )
         : (card.homepageUrl.startsWith('http') ? _getText(card.homepageUrl) : Future.value(''));
 
     final results = await Future.wait([bodyFuture, pageFuture]);

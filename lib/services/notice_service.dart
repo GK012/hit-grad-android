@@ -17,14 +17,17 @@ class GradNoticeService {
     GradPortalItem('研究生课程与成绩系统', '个人课表、课程查询与成绩单', '${GradEasUrls.gcourseBase}/', '研究生教务'),
     GradPortalItem('场地课表 / 空教室查询', '查看本部教学楼教室占用与空闲情况', GradEasUrls.gcourseClassroomPage, '研究生教务'),
     GradPortalItem('哈工大研究生院官网', '培养方案、学位答辩、奖助学金与重要通知', 'https://hitgs.hit.edu.cn/', '研究生教务'),
-    GradPortalItem('哈工大图书馆', '文献检索、馆藏查询与校外数据库访问', 'http://www.lib.hit.edu.cn/', '学术科研'),
+    GradPortalItem('研究生课程教学评价', '期末评教与教学反馈入口', '${GradEasUrls.gcourseBase}/', '研究生教务'),
+    GradPortalItem('长江雨课堂', '课件、作业截止时间与在线测验', 'https://changjiang.yuketang.cn/v2/web/index', '研究生教务'),
+    GradPortalItem('哈工大图书馆', '文献检索、馆藏查询与校外数据库访问', 'https://www.lib.hit.edu.cn/', '学术科研'),
     GradPortalItem('哈工大教师主页', '导师主页、研究方向与联系方式', 'https://homepage.hit.edu.cn/', '学术科研'),
     GradPortalItem('哈工大电子邮箱', '校内邮箱 @stu.hit.edu.cn', 'https://mail.hit.edu.cn/', '学术科研'),
     GradPortalItem('今日哈工大', '校内公告、学术讲座与各学院通知', 'https://today.hit.edu.cn/', '校内服务'),
-    GradPortalItem('校园信息门户', '统一门户与校内业务办理', 'http://i.hit.edu.cn/', '校内服务'),
+    GradPortalItem('校园信息门户', '统一门户与校内业务办理', 'https://i.hit.edu.cn/', '校内服务'),
+    GradPortalItem('校长信箱 / 师生建言', '校务反馈与意见建议直通入口', 'https://i.hit.edu.cn/', '校内服务'),
     GradPortalItem('校外 VPN 通道', '校外访问校园网与学术资源', 'https://vpn.hit.edu.cn/', '校内服务'),
-    GradPortalItem('后勤网上服务大厅', '报修、宿舍与校车查询', 'http://hqfw.hit.edu.cn/', '校内服务'),
-    GradPortalItem('校园地图', '一校区、二校区及科学园导航', 'http://map.hit.edu.cn/', '校内服务'),
+    GradPortalItem('后勤网上服务大厅', '报修、宿舍与校车查询', 'https://hqfw.hit.edu.cn/', '校内服务'),
+    GradPortalItem('校园地图', '一校区、二校区及科学园导航', 'https://map.hit.edu.cn/', '校内服务'),
   ];
 
   static Future<List<GradNoticeItem>> fetchTodayHitNotices([int page = 0]) async {

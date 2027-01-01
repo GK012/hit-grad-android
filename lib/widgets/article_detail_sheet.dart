@@ -142,14 +142,18 @@ class _ArticleDetailSheetState extends State<_ArticleDetailSheet> {
                 const SizedBox(height: 14),
                 Row(
                   children: [
-                    HitTag(
-                      label: widget.sourceName,
-                      color: colorScheme.primary,
+                    Flexible(
+                      child: HitTag(
+                        label: widget.sourceName,
+                        color: colorScheme.primary,
+                      ),
                     ),
                     const SizedBox(width: 8),
                     Expanded(
                       child: Text(
                         _publishedAt.isNotEmpty ? _publishedAt : '官方原文',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
                         style: AppTextStyle.footnote
                             .of(context)
                             .copyWith(color: colorScheme.onSurfaceVariant),

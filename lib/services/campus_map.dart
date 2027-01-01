@@ -1,3 +1,5 @@
+import 'dart:io' show Platform;
+
 import 'package:flutter/services.dart';
 import 'package:url_launcher/url_launcher.dart';
 
@@ -76,14 +78,32 @@ class HitCampusMap {
         '&name=${Uri.encodeComponent(label)}&coordinate=gaode&callnative=1';
   }
 
-  /// 拉起系统地图导航（geo URI），失败时降级打开高德网页地图。
+  /// 拉起系统地图导航（iOS 优先 Apple Maps / 高德 iOS Scheme，Android 使用 geo URI），失败时降级高德网页地图。
   static Future<bool> openNavigation(HitBuildingInfo building, [String roomText = '']) async {
     final label = roomText.trim().isNotEmpty ? '${building.name} ${roomText.trim()}' : building.name;
-    final geo = Uri.parse(
-        'geo:${building.latitude.toStringAsFixed(6)},${building.longitude.toStringAsFixed(6)}?q=${Uri.encodeComponent(label)}');
-    try {
-      if (await launchUrl(geo, mode: LaunchMode.externalApplication)) return true;
-    } catch (_) {
+    final lat = building.latitude.toStringAsFixed(6);
+    final lng = building.longitude.toStringAsFixed(6);
+    if (Platform.isIOS) {
+      final iosAmap = Uri.parse(
+        'iosamap://viewMap?sourceApplication=HITGrad&poiname=${Uri.encodeComponent(label)}&lat=$lat&lon=$lng&dev=0',
+      );
+      try {
+        if (await canLaunchUrl(iosAmap) &&
+            await launchUrl(iosAmap, mode: LaunchMode.externalApplication)) {
+          return true;
+        }
+      } catch (_) {}
+      final appleMaps = Uri.parse(
+        'https://maps.apple.com/?ll=$lat,$lng&q=${Uri.encodeComponent(label)}',
+      );
+      try {
+        if (await launchUrl(appleMaps, mode: LaunchMode.externalApplication)) return true;
+      } catch (_) {}
+    } else {
+      final geo = Uri.parse('geo:$lat,$lng?q=${Uri.encodeComponent(label)}');
+      try {
+        if (await launchUrl(geo, mode: LaunchMode.externalApplication)) return true;
+      } catch (_) {}
     }
     try {
       final web = Uri.parse(buildAmapWebUrl(building, roomText));

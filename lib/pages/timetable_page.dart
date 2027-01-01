@@ -192,6 +192,142 @@ class _TimetablePageState extends State<TimetablePage> {
     );
   }
 
+  Future<void> _showHistorySheet(AppStore store) async {
+    HapticFeedback.selectionClick();
+    await showSheet<void>(
+      context: context,
+      builder: (ctx) {
+        final cs = ctx.colorScheme;
+        final history = store.timetableHistory;
+        return SafeArea(
+          top: false,
+          bottom: false,
+          child: Padding(
+            padding: EdgeInsets.fromLTRB(
+              20,
+              10,
+              20,
+              28 + MediaQuery.paddingOf(ctx).bottom,
+            ),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const HitSheetGrabber(),
+                const SizedBox(height: 14),
+                Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        '课表历史快照 (${history.length})',
+                        style: AppTextStyle.title3
+                            .of(ctx, emphasized: true)
+                            .copyWith(color: cs.onSurface),
+                      ),
+                    ),
+                    if (history.isNotEmpty)
+                      TextButton(
+                        onPressed: () async {
+                          await store.clearTimetableHistory();
+                          if (ctx.mounted) Navigator.of(ctx).maybePop();
+                          if (mounted) showHitToast(context, '已清空课表历史快照');
+                        },
+                        child: const Text('清空'),
+                      ),
+                    IconButton(
+                      onPressed: () => Navigator.of(ctx).maybePop(),
+                      icon: const GlyphIcon(AppGlyphs.close, size: 18),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 4),
+                Text(
+                  '每次编辑、导入或删除课程前自动保留最近 20 个版本，支持一键无损回滚。',
+                  style: AppTextStyle.caption1
+                      .of(ctx)
+                      .copyWith(color: cs.onSurfaceVariant),
+                ),
+                const SizedBox(height: 12),
+                if (history.isEmpty)
+                  Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 20),
+                    child: Center(
+                      child: Text(
+                        '暂无课表历史记录',
+                        style: AppTextStyle.footnote
+                            .of(ctx)
+                            .copyWith(color: cs.onSurfaceVariant),
+                      ),
+                    ),
+                  )
+                else
+                  ConstrainedBox(
+                    constraints: const BoxConstraints(maxHeight: 340),
+                    child: ListView.separated(
+                      shrinkWrap: true,
+                      itemCount: history.length,
+                      separatorBuilder: (_, _) => const SizedBox(height: 8),
+                      itemBuilder: (_, idx) {
+                        final h = history[idx];
+                        final dt = DateTime.fromMillisecondsSinceEpoch(h.savedAt);
+                        final timeStr =
+                            '${dt.month}/${dt.day} ${dt.hour.toString().padLeft(2, '0')}:${dt.minute.toString().padLeft(2, '0')}';
+                        return HitCard(
+                          radius: 14,
+                          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                          color: SurfaceLevel.block.colorOf(cs),
+                          child: Row(
+                            children: [
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Text(
+                                      '${h.action} · ${h.snapshot.courses.length} 门课',
+                                      style: AppTextStyle.footnote
+                                          .of(ctx, emphasized: true)
+                                          .copyWith(color: cs.onSurface),
+                                    ),
+                                    const SizedBox(height: 2),
+                                    Text(
+                                      '${h.timetableName} · $timeStr',
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: AppTextStyle.caption2
+                                          .of(ctx)
+                                          .copyWith(color: cs.onSurfaceVariant),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                              OutlinedButton(
+                                onPressed: () async {
+                                  final ok = await store.restoreTimetableHistory(h.id);
+                                  if (ctx.mounted) Navigator.of(ctx).maybePop();
+                                  if (mounted && ok) {
+                                    showHitToast(
+                                      context,
+                                      '已回滚到 $timeStr 版本（当前状态已自动备份）',
+                                      level: BannerLevel.success,
+                                    );
+                                  }
+                                },
+                                child: const Text('恢复'),
+                              ),
+                            ],
+                          ),
+                        );
+                      },
+                    ),
+                  ),
+              ],
+            ),
+          ),
+        );
+      },
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final colorScheme = context.colorScheme;
@@ -220,6 +356,11 @@ class _TimetablePageState extends State<TimetablePage> {
             title: '课表',
             actions: [
               IconButton(
+                tooltip: '课表历史快照与回滚',
+                onPressed: () => _showHistorySheet(store),
+                icon: const GlyphIcon(AppGlyphs.refresh),
+              ),
+              IconButton(
                 tooltip: '好友课表与共同空闲',
                 onPressed: () => pushHitPage<void>(context, const FriendTimetablePage()),
                 icon: const GlyphIcon(AppGlyphs.connections),
@@ -242,7 +383,12 @@ class _TimetablePageState extends State<TimetablePage> {
             children: [
               ListView(
                 controller: _scrollController,
-                padding: EdgeInsets.fromLTRB(12, topInset + 4, 12, 132),
+                padding: EdgeInsets.fromLTRB(
+                  12,
+                  topInset + 4,
+                  12,
+                  NavigationDock.insetOf(context) + 24,
+                ),
                 children: [
                   // 顶部周次选择与分组操作栏（对齐 Apple HIG）
                   Padding(
@@ -361,7 +507,8 @@ class _TimetablePageState extends State<TimetablePage> {
                     )
                   else
                     SizedBox(
-                      height: 12 * _periodHeight + 56,
+                      height: 12 * _periodHeight +
+                          (MediaQuery.textScalerOf(context).scale(14) * 3.6 + 22).clamp(58.0, 96.0),
                       child: PageView.builder(
                         controller: _pageController,
                         physics: const BouncingScrollPhysics(),
@@ -654,12 +801,30 @@ class _WeekGrid extends StatelessWidget {
                 child: Stack(
                   clipBehavior: Clip.none,
                   children: [
+                    Positioned.fill(
+                      child: GestureDetector(
+                        behavior: HitTestBehavior.translucent,
+                        onLongPressStart: (details) {
+                          final tappedPeriod =
+                              (details.localPosition.dy / _periodHeight).floor().clamp(0, 11) + 1;
+                          HapticFeedback.mediumImpact();
+                          showAddCourseSheet(
+                            context,
+                            initialDay: day,
+                            initialBegin: tappedPeriod,
+                            initialWeek: week,
+                          );
+                        },
+                      ),
+                    ),
                     if (classic)
                       Positioned.fill(
-                        child: CustomPaint(
-                          painter: _GridPainter(
-                            color: colorScheme.outlineVariant.withValues(alpha: 0.45),
-                            slotHeight: _periodHeight,
+                        child: IgnorePointer(
+                          child: CustomPaint(
+                            painter: _GridPainter(
+                              color: colorScheme.outlineVariant.withValues(alpha: 0.45),
+                              slotHeight: _periodHeight,
+                            ),
                           ),
                         ),
                       ),
@@ -668,8 +833,12 @@ class _WeekGrid extends StatelessWidget {
                       Positioned(
                         left: classic ? 1.5 : 2,
                         right: classic ? 1.5 : 2,
-                        top: (course.beginSection - 1) * _periodHeight + 2,
-                        height: course.sectionCount * _periodHeight - 4,
+                        top: (course.beginSection.clamp(1, 12) - 1) * _periodHeight + 2,
+                        height: (course.sectionCount
+                                    .clamp(1, 13 - course.beginSection.clamp(1, 12)) *
+                                _periodHeight -
+                            4)
+                            .clamp(24.0, 12 * _periodHeight),
                         child: Opacity(
                           opacity: _isCourseFinished(course) ? 0.78 : 1.0,
                           child: _CourseBlock(

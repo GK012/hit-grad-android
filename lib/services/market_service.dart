@@ -165,17 +165,27 @@ class MarketIntelService {
 
   static List<MarketIntelItem> mergeIntelItems(
       List<MarketIntelItem> existing, List<MarketIntelItem> incoming) {
-    final favoriteMap = <String, bool>{};
+    final existingMap = <String, MarketIntelItem>{};
     for (final e in existing) {
       final k = _dedupKey(e);
-      if (e.favorite) favoriteMap[k] = true;
+      existingMap[k] = e;
     }
     final merged = <MarketIntelItem>[];
     final seen = <String>{};
     for (final item in incoming) {
       final k = _dedupKey(item);
       if (!seen.add(k)) continue;
-      if (favoriteMap[k] == true) item.favorite = true;
+      final prev = existingMap[k];
+      if (prev != null) {
+        if (prev.favorite) item.favorite = true;
+        if (item.sourceId.isEmpty && prev.sourceId.isNotEmpty) item.sourceId = prev.sourceId;
+        if (item.sourceGroup.isEmpty && prev.sourceGroup.isNotEmpty) item.sourceGroup = prev.sourceGroup;
+        if ((item.sourceName.isEmpty || item.sourceName == 'AI 官方原文精编') && prev.sourceName.isNotEmpty) {
+          item.sourceName = prev.sourceName;
+        }
+        if (item.sourceUrl.isEmpty && prev.sourceUrl.isNotEmpty) item.sourceUrl = prev.sourceUrl;
+        if (item.publishedAt.isEmpty && prev.publishedAt.isNotEmpty) item.publishedAt = prev.publishedAt;
+      }
       merged.add(item);
     }
     for (final old in existing) {

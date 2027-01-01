@@ -1,7 +1,7 @@
 name: hit_grad_android
 description: 工大研助手 Android — 哈工大本部研究生课表、成绩、校内官方通知与就业助手。
 publish_to: 'none'
-version: 1.4.1+5
+version: 1.5.0+6
 
 environment:
   sdk: '>=3.10.0 <4.0.0'
@@ -26,3 +26,5 @@ dev_dependencies:
 
 flutter:
   uses-material-design: true
+  assets:
+    - assets/campus_contacts_harbin.json

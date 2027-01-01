@@ -8,6 +8,7 @@ import '../services/library_service.dart';
 import '../services/storage.dart';
 import '../theme.dart';
 import '../widgets/common.dart';
+import '../widgets/hit_segmented_control.dart';
 import 'web_browser_page.dart';
 
 class CampusLibraryPage extends StatefulWidget {
@@ -169,44 +170,18 @@ class _CampusLibraryPageState extends State<CampusLibraryPage> {
           ),
           const SizedBox(height: 12),
 
-          // 2. 3-Tab Segmented Control
-          Container(
-            padding: const EdgeInsets.all(3),
-            decoration: ShapeDecoration(
-              color: SurfaceLevel.block.colorOf(cs),
-              shape: AppShape.all(13),
-            ),
-            child: Row(
-              children: [
-                for (final seg in const [(0, '常用服务'), (1, '开放时间'), (2, '馆内公告')])
-                  Expanded(
-                    child: GestureDetector(
-                      onTap: () {
-                        HapticFeedback.selectionClick();
-                        setState(() => _activeTab = seg.$1);
-                      },
-                      child: Container(
-                        padding: const EdgeInsets.symmetric(vertical: 8),
-                        alignment: Alignment.center,
-                        decoration: _activeTab == seg.$1
-                            ? ShapeDecoration(
-                                color: SurfaceLevel.card.colorOf(cs),
-                                shape: AppShape.all(10),
-                              )
-                            : null,
-                        child: Text(
-                          seg.$2,
-                          style: AppTextStyle.footnote
-                              .of(context, emphasized: _activeTab == seg.$1)
-                              .copyWith(
-                                color: _activeTab == seg.$1 ? cs.onSurface : cs.onSurfaceVariant,
-                              ),
-                        ),
-                      ),
-                    ),
-                  ),
-              ],
-            ),
+          // 2. 3-Tab Liquid Glass Segmented Control
+          HitSegmentedControl<int>(
+            value: _activeTab,
+            onChanged: (v) {
+              HapticFeedback.selectionClick();
+              setState(() => _activeTab = v);
+            },
+            segments: const [
+              HitSegment(value: 0, label: '常用服务'),
+              HitSegment(value: 1, label: '开放时间'),
+              HitSegment(value: 2, label: '馆内公告'),
+            ],
           ),
           const SizedBox(height: 12),
 

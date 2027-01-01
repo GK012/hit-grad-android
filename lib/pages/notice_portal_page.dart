@@ -6,6 +6,7 @@ import '../data/models.dart';
 import '../icons/app_glyphs.dart';
 import '../services/notice_service.dart';
 import '../widgets/common.dart';
+import '../widgets/hit_segmented_control.dart';
 import 'web_browser_page.dart';
 
 class NoticePortalPage extends StatefulWidget {
@@ -77,44 +78,22 @@ class _NoticePortalPageState extends State<NoticePortalPage> {
       body: ListView(
         padding: EdgeInsets.fromLTRB(16, topInset + 4, 16, 60),
         children: [
-          Row(
-            children: [
-              Expanded(
-                child: _SegTab(
-                  label: '校内通知',
-                  active: _activeSegment == 0,
-                  onTap: () => setState(() => _activeSegment = 0),
-                ),
-              ),
-              const SizedBox(width: 8),
-              Expanded(
-                child: _SegTab(
-                  label: '研究生常用入口',
-                  active: _activeSegment == 1,
-                  onTap: () => setState(() => _activeSegment = 1),
-                ),
-              ),
+          HitSegmentedControl<int>(
+            value: _activeSegment,
+            onChanged: (v) => setState(() => _activeSegment = v),
+            segments: const [
+              HitSegment(value: 0, label: '校内通知'),
+              HitSegment(value: 1, label: '研究生常用入口'),
             ],
           ),
           const SizedBox(height: 12),
           if (_activeSegment == 0) ...[
-            Row(
-              children: [
-                Expanded(
-                  child: _SegTab(
-                    label: '研究生院通知',
-                    active: _noticeSource == 0,
-                    onTap: () => setState(() => _noticeSource = 0),
-                  ),
-                ),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: _SegTab(
-                    label: '今日哈工大',
-                    active: _noticeSource == 1,
-                    onTap: () => setState(() => _noticeSource = 1),
-                  ),
-                ),
+            HitSegmentedControl<int>(
+              value: _noticeSource,
+              onChanged: (v) => setState(() => _noticeSource = v),
+              segments: const [
+                HitSegment(value: 0, label: '研究生院通知'),
+                HitSegment(value: 1, label: '今日哈工大'),
               ],
             ),
             const SizedBox(height: 10),
@@ -231,36 +210,6 @@ class _NoticePortalPageState extends State<NoticePortalPage> {
             ],
           ],
         ],
-      ),
-    );
-  }
-}
-
-class _SegTab extends StatelessWidget {
-  const _SegTab({required this.label, required this.active, required this.onTap});
-
-  final String label;
-  final bool active;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    final colorScheme = context.colorScheme;
-    return GestureDetector(
-      onTap: onTap,
-      child: Container(
-        height: 36,
-        alignment: Alignment.center,
-        decoration: ShapeDecoration(
-          color: active ? colorScheme.primary : SurfaceLevel.card.colorOf(colorScheme),
-          shape: AppShape.all(14),
-        ),
-        child: Text(
-          label,
-          style: AppTextStyle.footnote
-              .of(context, emphasized: active)
-              .copyWith(color: active ? colorScheme.onPrimary : colorScheme.onSurfaceVariant),
-        ),
       ),
     );
   }

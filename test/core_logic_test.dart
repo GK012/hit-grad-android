@@ -6,14 +6,18 @@ import 'package:hit_grad_android/data/market_models.dart';
 import 'package:hit_grad_android/data/models.dart';
 import 'package:hit_grad_android/data/research_models.dart';
 import 'package:hit_grad_android/services/card_service.dart';
+import 'package:hit_grad_android/services/contacts_service.dart';
 import 'package:hit_grad_android/services/eas_config.dart';
 import 'package:hit_grad_android/services/eas_service.dart';
 import 'package:hit_grad_android/services/feed_fetcher.dart';
 import 'package:hit_grad_android/services/friend_protocol.dart';
+import 'package:hit_grad_android/services/grade_analysis.dart';
 import 'package:hit_grad_android/services/library_service.dart';
 import 'package:hit_grad_android/services/market_service.dart';
 import 'package:hit_grad_android/services/people_service.dart';
+import 'package:hit_grad_android/services/rain_classroom_service.dart';
 import 'package:hit_grad_android/services/smart_parser.dart';
+import 'package:hit_grad_android/services/storage.dart';
 import 'package:hit_grad_android/services/time_utils.dart';
 import 'package:hit_grad_android/theme.dart';
 
@@ -457,6 +461,119 @@ void main() {
       }
       expect(File('lib/pages/campus_page.dart').readAsStringSync().contains('store.privacyAccepted'), isTrue);
       expect(File('lib/pages/today_page.dart').readAsStringSync().contains('privacyAccepted'), isTrue);
+    });
+  });
+
+  group('v1.5.0 S-tier features: contacts, grade analysis, rain classroom, batch parse & timetable rollback', () {
+    test('campus_contacts_harbin.json parses 24 departments & 213 offices with ranked search', () {
+      final raw = File('assets/campus_contacts_harbin.json').readAsStringSync();
+      final db = HitContactsService.parseDirectoryJson(raw);
+      expect(db.departments.length, 24);
+      final officeCount = db.departments.fold<int>(0, (sum, d) => sum + d.entries.length);
+      expect(officeCount, 213);
+      expect(db.emergencyHotlines.length, 6);
+      expect(db.quickScenarios.length, 12);
+
+      final hits = HitContactsService.search(db, '研究生 培养');
+      expect(hits, isNotEmpty);
+      expect(hits.first.department.name, contains('研究生院'));
+
+      final finHits = HitContactsService.search(db, '报销');
+      expect(finHits, isNotEmpty);
+    });
+
+    test('GradeAnalysis distribution, cross-term trend & diff detection', () {
+      final prev = [
+        GradGradeItem()
+          ..courseCode = 'G001'
+          ..courseName = '矩阵分析'
+          ..termName = '2025-2026学年秋季学期'
+          ..credit = 3
+          ..scoreText = '88'
+          ..numericScore = 88,
+      ];
+      final curr = [
+        GradGradeItem()
+          ..courseCode = 'G001'
+          ..courseName = '矩阵分析'
+          ..termName = '2025-2026学年秋季学期'
+          ..credit = 3
+          ..scoreText = '92'
+          ..numericScore = 92,
+        GradGradeItem()
+          ..courseCode = 'G002'
+          ..courseName = '非线性振动'
+          ..termName = '2025-2026学年春季学期'
+          ..credit = 2
+          ..scoreText = '84'
+          ..numericScore = 84,
+      ];
+      final dist = GradeAnalysis.computeDistribution(curr);
+      expect(dist.counted, 2);
+      expect(dist.excellentPct, 50);
+
+      final trend = GradeAnalysis.computeTermTrend(curr);
+      expect(trend.length, 2);
+      expect(trend.first.weightedAvg, closeTo(92, 0.01));
+      expect(trend.last.weightedAvg, closeTo(84, 0.01));
+
+      final diffs = GradeAnalysis.diffGrades(prev, curr);
+      expect(diffs.length, 2);
+      expect(diffs.any((d) => d.label == '成绩更正' && d.courseName == '矩阵分析'), isTrue);
+      expect(diffs.any((d) => d.label == '新成绩' && d.courseName == '非线性振动'), isTrue);
+    });
+
+    test('SmartScheduleParser batch parsing splits multi-line exams and tasks', () {
+      final nowMs = DateTime(2026, 12, 14, 10).millisecondsSinceEpoch;
+      final drafts = SmartScheduleParser.parseBatchLocally(
+        '1. 下周三晚 18:30-20:15 诚意208 非线性振动闭卷考，座位18号\n'
+        '2. 本周五 13:45 格物504 课题组组会汇报仿真结果',
+        nowMs: nowMs,
+      );
+      expect(drafts.length, 2);
+      expect(drafts[0].kind, 'exam');
+      expect(drafts[1].kind, 'task');
+      expect(drafts[1].category, '组会');
+    });
+
+    test('RainClassroomService demo report and csrf extraction', () {
+      final rep = RainClassroomService.createDemoReport();
+      expect(rep.items.length, greaterThanOrEqualTo(3));
+      expect(RainClassroomService.parseCsrfToken('sessionid=abc; csrftoken=xyz123; path=/'), 'xyz123');
+      expect(RainClassroomService.hasValidSessionCookie('sessionid=abc; csrftoken=xyz'), isTrue);
+    });
+
+    test('TimetableHistoryEntry snapshot rollback & clearAllLocalData hygiene', () async {
+      final store = AppStore.instance;
+      await store.clearAllLocalData();
+      final tt1 = GradTimetable(
+        name: '测试课表',
+        termCode: '2026-20271',
+        courses: [GradCourse(name: '课程A', weeks: [1, 2], manual: true)],
+      );
+      await store.upsertTimetable(tt1);
+      final tt2 = GradTimetable.fromJson(tt1.toJson())
+        ..courses = [
+          ...tt1.courses,
+          GradCourse(name: '课程B', weeks: [1, 2], manual: true),
+        ];
+      await store.upsertTimetable(tt2, preserveOldManual: false, historyAction: '添加课程B');
+      expect(store.activeTimetable?.courses.length, 2);
+      expect(store.timetableHistory.length, 1);
+
+      final restored = await store.restoreTimetableHistory(store.timetableHistory.first.id);
+      expect(restored, isTrue);
+      expect(store.activeTimetable?.courses.length, 1);
+      expect(store.activeTimetable?.courses.first.name, '课程A');
+
+      store.privacyAccepted = true;
+      store.marketConfig = MarketAiConfig(apiKey: 'secret-test-key');
+      store.appearance = GradAppearanceConfig(nickname: '测试同学', colorStyle: 'soft');
+      await store.clearAllLocalData();
+      expect(store.privacyAccepted, isFalse);
+      expect(store.marketConfig.apiKey, isEmpty);
+      expect(store.appearance.nickname, isEmpty);
+      expect(store.timetableHistory, isEmpty);
     });
   });
 }

@@ -20,13 +20,16 @@ class AppStore extends ChangeNotifier {
 
   bool initialized = false;
   File? _file;
+  Future<void> _persistChain = Future<void>.value();
 
   GradSession? session;
   List<GradTimetable> timetables = [];
+  List<TimetableHistoryEntry> timetableHistory = [];
   String activeTimetableId = '';
   List<GradExamItem> exams = [];
   List<GradTaskItem> tasks = [];
   GradGradeResult? gradesCache;
+  GradGradeResult? prevGradesCache;
   bool privacyAccepted = false;
   GradAppearanceConfig appearance = GradAppearanceConfig();
   MarketAiConfig marketConfig = MarketAiConfig();
@@ -75,6 +78,11 @@ class AppStore extends ChangeNotifier {
             .map((e) => GradTimetable.fromJson(asMap(e)))
             .toList();
       }
+      if (obj['timetableHistory'] is List) {
+        timetableHistory = (obj['timetableHistory'] as List)
+            .map((e) => TimetableHistoryEntry.fromJson(asMap(e)))
+            .toList();
+      }
       activeTimetableId = asString(obj['activeTimetableId']);
       if (obj['exams'] is List) {
         exams = (obj['exams'] as List)
@@ -88,6 +96,9 @@ class AppStore extends ChangeNotifier {
       }
       if (obj['gradesCache'] is Map) {
         gradesCache = GradGradeResult.fromJson(asMap(obj['gradesCache']));
+      }
+      if (obj['prevGradesCache'] is Map) {
+        prevGradesCache = GradGradeResult.fromJson(asMap(obj['prevGradesCache']));
       }
       privacyAccepted = asBool(obj['privacyAccepted']);
       if (obj['appearance'] is Map) {
@@ -133,10 +144,12 @@ class AppStore extends ChangeNotifier {
   Map<String, dynamic> _toJson() => {
         'session': session?.toJson(),
         'timetables': timetables.map((e) => e.toJson()).toList(),
+        'timetableHistory': timetableHistory.map((e) => e.toJson()).toList(),
         'activeTimetableId': activeTimetableId,
         'exams': exams.map((e) => e.toJson()).toList(),
         'tasks': tasks.map((e) => e.toJson()).toList(),
         'gradesCache': gradesCache?.toJson(),
+        'prevGradesCache': prevGradesCache?.toJson(),
         'privacyAccepted': privacyAccepted,
         'appearance': appearance.toJson(),
         'marketConfig': marketConfig.toJson(),
@@ -150,13 +163,24 @@ class AppStore extends ChangeNotifier {
         'friendEntries': friendEntries.map((e) => e.toJson()).toList(),
       };
 
-  Future<void> _persist() async {
+  Future<void> _persist() {
     notifyListeners();
-    try {
-      if (_file == null) return;
-      await _file!.parent.create(recursive: true);
-      await _file!.writeAsString(jsonEncode(_toJson()), flush: true);
-    } catch (_) {}
+    final target = _file;
+    if (target == null) return Future<void>.value();
+    final payload = jsonEncode(_toJson());
+    _persistChain = _persistChain.then((_) async {
+      try {
+        await target.parent.create(recursive: true);
+        final tmp = File('${target.path}.tmp');
+        await tmp.writeAsString(payload, flush: true);
+        await tmp.rename(target.path);
+      } catch (_) {
+        try {
+          await target.writeAsString(payload, flush: true);
+        } catch (_) {}
+      }
+    });
+    return _persistChain;
   }
 
   Future<void> saveSession(GradSession? s) async {
@@ -174,15 +198,41 @@ class AppStore extends ChangeNotifier {
     await _persist();
   }
 
-  Future<void> upsertTimetable(GradTimetable tt, {bool setActive = true}) async {
+  void _pushTimetableSnapshot(GradTimetable snap, String action) {
+    final cloned = GradTimetable.fromJson(snap.toJson());
+    timetableHistory.insert(
+      0,
+      TimetableHistoryEntry(
+        timetableId: cloned.id,
+        timetableName: cloned.name.isEmpty ? '未命名课表' : cloned.name,
+        action: action,
+        snapshot: cloned,
+      ),
+    );
+    if (timetableHistory.length > 20) {
+      timetableHistory = timetableHistory.sublist(0, 20);
+    }
+  }
+
+  Future<void> upsertTimetable(
+    GradTimetable tt, {
+    bool setActive = true,
+    bool preserveOldManual = true,
+    String historyAction = '',
+  }) async {
     var replaced = false;
     for (var i = 0; i < timetables.length; i++) {
       final existing = timetables[i];
       if (existing.id == tt.id ||
           (tt.termCode.isNotEmpty && existing.termCode == tt.termCode)) {
-        final manualCourses = existing.courses.where((c) => c.manual).toList();
-        if (!tt.courses.any((c) => c.manual) && manualCourses.isNotEmpty) {
-          tt.courses.addAll(manualCourses);
+        if (historyAction.isNotEmpty) {
+          _pushTimetableSnapshot(existing, historyAction);
+        }
+        if (preserveOldManual) {
+          final manualCourses = existing.courses.where((c) => c.manual).toList();
+          if (!tt.courses.any((c) => c.manual) && manualCourses.isNotEmpty) {
+            tt.courses.addAll(manualCourses);
+          }
         }
         tt.id = existing.id;
         timetables[i] = tt;
@@ -192,6 +242,30 @@ class AppStore extends ChangeNotifier {
     }
     if (!replaced) timetables.insert(0, tt);
     if (setActive) activeTimetableId = tt.id;
+    await _persist();
+  }
+
+  Future<bool> restoreTimetableHistory(String historyId) async {
+    final idx = timetableHistory.indexWhere((e) => e.id == historyId);
+    if (idx < 0) return false;
+    final entry = timetableHistory[idx];
+    final current = activeTimetable;
+    if (current != null) {
+      _pushTimetableSnapshot(current, '回滚前自动备份');
+    }
+    final restored = GradTimetable.fromJson(entry.snapshot.toJson())
+      ..updatedAt = DateTime.now().millisecondsSinceEpoch;
+    await upsertTimetable(
+      restored,
+      setActive: true,
+      preserveOldManual: false,
+      historyAction: '',
+    );
+    return true;
+  }
+
+  Future<void> clearTimetableHistory() async {
+    timetableHistory = [];
     await _persist();
   }
 
@@ -218,7 +292,21 @@ class AppStore extends ChangeNotifier {
     await _persist();
   }
 
-  Future<void> saveGradesCache(GradGradeResult result) async {
+  Future<void> saveGradesCache(GradGradeResult result, {bool trackPrevious = false}) async {
+    if (trackPrevious &&
+        gradesCache != null &&
+        gradesCache!.items.isNotEmpty &&
+        result.items.isNotEmpty) {
+      final oldSig = gradesCache!.items
+          .map((e) => '${e.courseCode}|${e.courseName}|${e.scoreText}')
+          .join(';');
+      final newSig = result.items
+          .map((e) => '${e.courseCode}|${e.courseName}|${e.scoreText}')
+          .join(';');
+      if (oldSig != newSig) {
+        prevGradesCache = GradGradeResult.fromJson(gradesCache!.toJson());
+      }
+    }
     gradesCache = result;
     await _persist();
   }
@@ -357,10 +445,15 @@ class AppStore extends ChangeNotifier {
   Future<void> clearAllLocalData() async {
     session = null;
     timetables = [];
+    timetableHistory = [];
     activeTimetableId = '';
     exams = [];
     tasks = [];
     gradesCache = null;
+    prevGradesCache = null;
+    privacyAccepted = false;
+    appearance = GradAppearanceConfig();
+    marketConfig = MarketAiConfig();
     marketItems = [];
     marketMeta = MarketFeedMeta();
     jobItems = [];

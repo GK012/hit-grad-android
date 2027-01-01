@@ -166,6 +166,7 @@ class _EasWebBridgePageState extends State<EasWebBridgePage> {
             return;
           }
         }
+        if (!mounted) return;
         setState(() {
           _fetching = false;
           _hint = '课程系统页面加载中，请稍候或点击右上角“重试”…';
@@ -193,12 +194,14 @@ class _EasWebBridgePageState extends State<EasWebBridgePage> {
           if (mounted) Navigator.of(context).pop<String>(text);
           return;
         }
+        if (!mounted) return;
         setState(() {
           _fetching = false;
           _hint = '暂未读取到成绩表，可点击右上角“重试”或手动点开成绩菜单后重试';
         });
       }
     } catch (_) {
+      if (!mounted) return;
       setState(() {
         _fetching = false;
         _hint = '正在等待课程系统会话就绪，可点击右上角“重试”…';

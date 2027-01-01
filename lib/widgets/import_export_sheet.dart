@@ -45,7 +45,7 @@ class _ImportTextSheetState extends State<_ImportTextSheet> {
         showHitToast(context, '剪贴板为空');
       }
     } catch (_) {
-      showHitToast(context, '请手动粘贴文本到输入框');
+      if (mounted) showHitToast(context, '请手动粘贴文本到输入框');
     }
   }
 
@@ -65,17 +65,21 @@ class _ImportTextSheetState extends State<_ImportTextSheet> {
           setState(() => _busy = false);
           return;
         }
-        await AppStore.instance.upsertTimetable(tt, setActive: true);
+        await AppStore.instance.upsertTimetable(
+          tt,
+          setActive: true,
+          historyAction: 'ICS 导入课表',
+        );
         if (!mounted) return;
-        Navigator.of(context).maybePop();
-        if (mounted) {
-          showHitToast(context, '成功导入 ICS 课表（${tt.courses.length} 门课程）', level: BannerLevel.success);
-        }
+        final nav = Navigator.of(context);
+        showHitToast(context, '成功导入 ICS 课表（${tt.courses.length} 门课程）', level: BannerLevel.success);
+        nav.maybePop();
       } else {
         final summary = await AppStore.instance.importSafeBackupJson(raw);
         if (!mounted) return;
-        Navigator.of(context).maybePop();
-        if (mounted) showHitToast(context, summary, level: BannerLevel.success);
+        final nav = Navigator.of(context);
+        showHitToast(context, summary, level: BannerLevel.success);
+        nav.maybePop();
       }
     } catch (e) {
       if (mounted) {

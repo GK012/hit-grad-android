@@ -1,3 +1,5 @@
+import 'dart:io' show Platform;
+
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:prism_ui/prism_ui.dart';
@@ -153,8 +155,18 @@ class _PrivacyConsentOverlay extends StatelessWidget {
                     SizedBox(
                       width: double.infinity,
                       child: OutlinedButton(
-                        onPressed: () => SystemNavigator.pop(),
-                        child: const Text('不同意并退出'),
+                        onPressed: () {
+                          if (Platform.isIOS) {
+                            showHitToast(
+                              context,
+                              '不同意隐私政策将无法继续使用，请上滑关闭应用',
+                              level: BannerLevel.warning,
+                            );
+                          } else {
+                            SystemNavigator.pop();
+                          }
+                        },
+                        child: Text(Platform.isIOS ? '暂不同意' : '不同意并退出'),
                       ),
                     ),
                   ],

@@ -528,25 +528,17 @@ class PublicFeedFetcher {
       if (dMatch != null) out.publishedAt = dMatch.group(1)!;
     }
 
-    final contentPatterns = <RegExp>[
+    var rawSection = _extractBalancedDiv(
+      html,
       RegExp(
-          r'''<div[^>]*class=["'][^"']*(?:wp_articlecontent|v_news_content|article-content|field-name-body|read-content|detail-content)[^"']*["'][^>]*>([\s\S]*?)<\/div>\s*(?:<\/div>|<div[^>]*class=["'][^"']*(?:article-footer|attachment|share|next|prev|page|foot))''',
-          caseSensitive: false),
-      RegExp(r'''<div[^>]*class=["'][^"']*wp_articlecontent[^"']*["'][^>]*>([\s\S]*?)<\/div>''',
-          caseSensitive: false),
-      RegExp(r'''<div[^>]*class=["'][^"']*article-content[^"']*["'][^>]*>([\s\S]*?)<\/div>''',
-          caseSensitive: false),
-      RegExp(r'''<div[^>]*class=["'][^"']*field-name-body[^"']*["'][^>]*>([\s\S]*?)<\/div>''',
-          caseSensitive: false),
-      RegExp(r'''<article\b[^>]*>([\s\S]*?)<\/article>''', caseSensitive: false),
-    ];
-
-    var rawSection = '';
-    for (final pattern in contentPatterns) {
-      final m = pattern.firstMatch(html);
-      if (m != null && m.group(1)!.trim().length > 40) {
-        rawSection = m.group(1)!;
-        break;
+        r'''<div[^>]*class=["'][^"']*(?:wp_articlecontent|v_news_content|article-content|field-name-body|read-content|detail-content)[^"']*["'][^>]*>''',
+        caseSensitive: false,
+      ),
+    );
+    if (rawSection.length <= 40) {
+      final art = RegExp(r'''<article\b[^>]*>([\s\S]*?)<\/article>''', caseSensitive: false).firstMatch(html);
+      if (art != null && art.group(1)!.trim().length > 40) {
+        rawSection = art.group(1)!;
       }
     }
     if (rawSection.isEmpty) {
@@ -579,6 +571,25 @@ class PublicFeedFetcher {
     final joined = kept.join('\n');
     out.plainText = joined.length > 3000 ? '${joined.substring(0, 3000)}…' : joined;
     return out;
+  }
+
+  static String _extractBalancedDiv(String html, RegExp openPattern) {
+    final openMatch = openPattern.firstMatch(html);
+    if (openMatch == null) return '';
+    final contentStart = openMatch.end;
+    final tagRe = RegExp(r'<(\/?)div\b[^>]*>', caseSensitive: false);
+    var depth = 1;
+    for (final m in tagRe.allMatches(html, contentStart)) {
+      if (m.group(1) == '/') {
+        depth--;
+        if (depth == 0) {
+          return html.substring(contentStart, m.start);
+        }
+      } else {
+        depth++;
+      }
+    }
+    return html.substring(contentStart);
   }
 
   // ==================== 栏二：哈工大研究生就业专栏 ====================
@@ -698,7 +709,7 @@ class PublicFeedFetcher {
         'zpxxmc': keyword,
         'dwmc': '', 'xz': '', 'dwxz': '', 'dwhy': '',
         'sheng': '', 'shi': '', 'qu': '', 'fbsj': '',
-        'bkxlyq': '', 'ssxlyq': masterOnly ? '1' : '', 'bsxlyq': '',
+        'bkxlyq': '', 'ssxlyq': masterOnly ? '1' : '', 'bsxlyq': masterOnly ? '1' : '',
         'zplx': '', 'dwgm': '', 'sfcxcy': '', 'sfwbqqy': '', 'sfgzwssyq': '', 'sfgfdw': '',
         'lm1': '', 'lm2': '', 'lm3': '', 'lm4': '', 'lm5': '', 'lm6': '',
         'lx': 1, 'page': 1, 'pageSize': pageSize, 'take': pageSize, 'skip': 0,

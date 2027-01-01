@@ -584,7 +584,7 @@ class _StepBadge extends StatelessWidget {
           decoration: BoxDecoration(
             color: done
                 ? hitGreen
-                : (active ? colorScheme.primary : colorScheme.outlineVariant),
+                : (active ? hitPrimaryFill(context) : colorScheme.outlineVariant),
             shape: BoxShape.circle,
           ),
           child: Text(

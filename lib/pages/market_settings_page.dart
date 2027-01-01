@@ -160,7 +160,7 @@ class _MarketSettingsPageState extends State<MarketSettingsPage> {
       customPromptHint: _promptHintController.text.trim(),
       enabledSourceIds: _enabledSourceIds.isNotEmpty ? [..._enabledSourceIds] : getDefaultEnabledSourceIds(),
       customRssUrls: _parseCustomUrls(_customRssController.text),
-      jobMajorKeywords: [],
+      jobMajorKeywords: [...old.jobMajorKeywords],
       jobMasterOnly: _jobMasterOnly,
       hideRoutineNotices: _hideRoutineNotices,
       enableAiSearch: _enableAiSearch,
@@ -331,7 +331,7 @@ class _MarketSettingsPageState extends State<MarketSettingsPage> {
           const SizedBox(height: 8),
           HitTextField(
             controller: _apiKeyController,
-            hintText: 'API Key（仅保存在本机 Preferences，不上传任何开发者服务器）',
+            hintText: 'API Key（仅保存在设备本地，不上传任何开发者服务器）',
             obscureText: true,
           ),
           const SizedBox(height: 8),
@@ -402,7 +402,7 @@ class _MarketSettingsPageState extends State<MarketSettingsPage> {
             Text(
               '• 纯官方模式无需 API Key：跨站检索 today.hit.edu.cn 并自动读取候选官方正文重排。\n'
               '• 配置 Key 后：可在顶部「AI 查原文」、通知详情「AI 原文划重点」与「AI 硕博要事简报」中使用。\n'
-              '• 自定义 RSS/网页链接会与内置 71 个官方源一并抓取。',
+              '• 自定义 RSS/网页链接会与内置 ${builtinPublicSources.length} 个官方源一并抓取。',
               style: AppTextStyle.caption1
                   .of(context)
                   .copyWith(color: colorScheme.onSurfaceVariant, height: 1.6),

@@ -263,6 +263,44 @@ class GradTimetable {
       );
 }
 
+class TimetableHistoryEntry {
+  String id;
+  String timetableId;
+  String timetableName;
+  String action;
+  int savedAt;
+  GradTimetable snapshot;
+
+  TimetableHistoryEntry({
+    String? id,
+    this.timetableId = '',
+    this.timetableName = '',
+    this.action = '自动快照',
+    int? savedAt,
+    required this.snapshot,
+  })  : id = id ?? generateId('tth'),
+        savedAt = savedAt ?? DateTime.now().millisecondsSinceEpoch;
+
+  Map<String, dynamic> toJson() => {
+        'id': id,
+        'timetableId': timetableId,
+        'timetableName': timetableName,
+        'action': action,
+        'savedAt': savedAt,
+        'snapshot': snapshot.toJson(),
+      };
+
+  factory TimetableHistoryEntry.fromJson(Map<String, dynamic> j) =>
+      TimetableHistoryEntry(
+        id: asString(j['id']).isEmpty ? generateId('tth') : asString(j['id']),
+        timetableId: asString(j['timetableId']),
+        timetableName: asString(j['timetableName']),
+        action: asString(j['action'], '自动快照'),
+        savedAt: asInt(j['savedAt'], DateTime.now().millisecondsSinceEpoch),
+        snapshot: GradTimetable.fromJson(asMap(j['snapshot'])),
+      );
+}
+
 class GradGradeItem {
   String courseName = '';
   String courseCode = '';
@@ -552,6 +590,9 @@ class GradAppearanceConfig {
   /// 自定义称呼（最多 24 字符）
   String nickname;
 
+  /// 色彩方案：'tinted' | 'soft' | 'monochrome'
+  String colorStyle;
+
   GradAppearanceConfig({
     this.themeMode = 'system',
     this.liquidGlass = true,
@@ -563,6 +604,7 @@ class GradAppearanceConfig {
     this.colorSeed = 0,
     this.creditGoal = 32,
     this.nickname = '',
+    this.colorStyle = 'tinted',
   });
 
   GradAppearanceConfig copyWith({
@@ -576,6 +618,7 @@ class GradAppearanceConfig {
     int? colorSeed,
     double? creditGoal,
     String? nickname,
+    String? colorStyle,
   }) {
     return GradAppearanceConfig(
       themeMode: themeMode ?? this.themeMode,
@@ -588,6 +631,7 @@ class GradAppearanceConfig {
       colorSeed: colorSeed ?? this.colorSeed,
       creditGoal: creditGoal ?? this.creditGoal,
       nickname: nickname ?? this.nickname,
+      colorStyle: colorStyle ?? this.colorStyle,
     );
   }
 
@@ -602,6 +646,7 @@ class GradAppearanceConfig {
         'colorSeed': colorSeed,
         'creditGoal': creditGoal,
         'nickname': nickname,
+        'colorStyle': colorStyle,
       };
 
   factory GradAppearanceConfig.fromJson(Map<String, dynamic> j) {
@@ -621,6 +666,8 @@ class GradAppearanceConfig {
     if (cg >= 1 && cg <= 200) cfg.creditGoal = cg;
     final nick = asString(j['nickname']).trim();
     cfg.nickname = nick.length > 24 ? nick.substring(0, 24) : nick;
+    final cs = asString(j['colorStyle']).trim();
+    if (cs == 'tinted' || cs == 'soft' || cs == 'monochrome') cfg.colorStyle = cs;
     return cfg;
   }
 }

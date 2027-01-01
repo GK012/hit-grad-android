@@ -12,6 +12,7 @@ import '../services/card_service.dart';
 import '../services/storage.dart';
 import '../theme.dart';
 import '../widgets/common.dart';
+import '../widgets/hit_segmented_control.dart';
 import 'web_browser_page.dart';
 
 class CampusCardPage extends StatefulWidget {
@@ -354,6 +355,7 @@ class _CampusCardPageState extends State<CampusCardPage> with WidgetsBindingObse
 
   void _stepHistory(int delta, CardHistoryView view) {
     HapticFeedback.selectionClick();
+    final maxYear = DateTime.now().year + 1;
     setState(() {
       _historyPage = 1;
       if (_historyRange == CardHistoryRange.month) {
@@ -366,10 +368,17 @@ class _CampusCardPageState extends State<CampusCardPage> with WidgetsBindingObse
           m = 1;
           y++;
         }
+        if (y < 2015) {
+          y = 2015;
+          m = 1;
+        } else if (y > maxYear) {
+          y = maxYear;
+          m = 12;
+        }
         _historyMonth = m;
         _historyYear = y;
       } else if (_historyRange == CardHistoryRange.year) {
-        _historyYear += delta;
+        _historyYear = (_historyYear + delta).clamp(2015, maxYear);
       }
     });
   }
@@ -402,12 +411,11 @@ class _CampusCardPageState extends State<CampusCardPage> with WidgetsBindingObse
       ),
       body: Stack(
         children: [
-          // 保持 WebView 在树中存活（ready 态隐藏以便后台轮询近一个月消费流水）
+          // 保持 WebView 在树中存活（ready 态使用 1x1 极低不透明度宿主，避免 iOS WKWebView 在 Offstage 下挂起 JS 轮询）
           if (_webController != null && (_phase == 'portal' || _phase == 'ready'))
-            Positioned.fill(
-              top: topInset,
-              child: Offstage(
-                offstage: _phase != 'portal',
+            if (_phase == 'portal')
+              Positioned.fill(
+                top: topInset,
                 child: Column(
                   children: [
                     if (snap != null)
@@ -436,8 +444,20 @@ class _CampusCardPageState extends State<CampusCardPage> with WidgetsBindingObse
                     Expanded(child: WebViewWidget(controller: _webController!)),
                   ],
                 ),
+              )
+            else
+              Positioned(
+                left: 0,
+                top: topInset,
+                width: 1,
+                height: 1,
+                child: IgnorePointer(
+                  child: Opacity(
+                    opacity: 0.01,
+                    child: WebViewWidget(controller: _webController!),
+                  ),
+                ),
               ),
-            ),
 
           if (_phase == 'failed')
             ListView(
@@ -744,51 +764,21 @@ class _CampusCardPageState extends State<CampusCardPage> with WidgetsBindingObse
                 ],
               ),
               const SizedBox(height: 10),
-              // 3-way segmented control
-              Container(
-                padding: const EdgeInsets.all(3),
-                decoration: ShapeDecoration(
-                  color: SurfaceLevel.block.colorOf(cs),
-                  shape: AppShape.all(12),
-                ),
-                child: Row(
-                  children: [
-                    for (final item in const [
-                      (CardHistoryRange.month, '按月'),
-                      (CardHistoryRange.year, '按年'),
-                      (CardHistoryRange.all, '全部'),
-                    ])
-                      Expanded(
-                        child: GestureDetector(
-                          onTap: () {
-                            HapticFeedback.selectionClick();
-                            setState(() {
-                              _historyRange = item.$1;
-                              _historyPage = 1;
-                            });
-                          },
-                          child: Container(
-                            padding: const EdgeInsets.symmetric(vertical: 7),
-                            alignment: Alignment.center,
-                            decoration: _historyRange == item.$1
-                                ? ShapeDecoration(
-                                    color: SurfaceLevel.card.colorOf(cs),
-                                    shape: AppShape.all(9),
-                                  )
-                                : null,
-                            child: Text(
-                              item.$2,
-                              style: AppTextStyle.caption1
-                                  .of(context, emphasized: _historyRange == item.$1)
-                                  .copyWith(
-                                    color: _historyRange == item.$1 ? cs.onSurface : cs.onSurfaceVariant,
-                                  ),
-                            ),
-                          ),
-                        ),
-                      ),
-                  ],
-                ),
+              // 3-way Liquid Glass segmented control
+              HitSegmentedControl<CardHistoryRange>(
+                value: _historyRange,
+                onChanged: (v) {
+                  HapticFeedback.selectionClick();
+                  setState(() {
+                    _historyRange = v;
+                    _historyPage = 1;
+                  });
+                },
+                segments: const [
+                  HitSegment(value: CardHistoryRange.month, label: '按月'),
+                  HitSegment(value: CardHistoryRange.year, label: '按年'),
+                  HitSegment(value: CardHistoryRange.all, label: '全部'),
+                ],
               ),
               if (_historyRange != CardHistoryRange.all) ...[
                 const SizedBox(height: 10),

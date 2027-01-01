@@ -3,6 +3,7 @@ import 'package:flutter/widgets.dart';
 import 'package:prism_ui/icons/icons.dart';
 import 'package:prism_ui/prism_ui.dart';
 
+import '../data/models.dart';
 import '../icons/app_glyphs.dart';
 import '../services/eas_config.dart';
 import '../services/friend_protocol.dart';
@@ -153,7 +154,7 @@ class _FriendTimetablePageState extends State<FriendTimetablePage> {
         },
       ),
     );
-    nickCtrl.dispose();
+    disposeControllersAfterSheet([nickCtrl]);
   }
 
   Future<void> _showImportSheet() async {
@@ -242,7 +243,9 @@ class _FriendTimetablePageState extends State<FriendTimetablePage> {
                             showHitToast(context, '已导入好友「$nick」课表', level: BannerLevel.success);
                           }
                         } catch (e) {
-                          showHitToast(context, e is FormatException ? e.message : '导入失败', level: BannerLevel.error);
+                          if (mounted) {
+                            showHitToast(context, e is FormatException ? e.message : '导入失败', level: BannerLevel.error);
+                          }
                         }
                       },
                       child: const Text('确认导入'),
@@ -255,8 +258,62 @@ class _FriendTimetablePageState extends State<FriendTimetablePage> {
         );
       },
     );
-    msgCtrl.dispose();
-    aliasCtrl.dispose();
+    disposeControllersAfterSheet([msgCtrl, aliasCtrl]);
+  }
+
+  Future<void> _scheduleGroupStudy(
+    FriendSlot slot,
+    List<FriendSlot> run,
+    List<String> friendNames,
+  ) async {
+    final store = AppStore.instance;
+    final tt = store.activeTimetable;
+    if (tt == null) {
+      showHitToast(context, '请先导入课表后再安排日程', level: BannerLevel.warning);
+      return;
+    }
+    const dayNames = ['周一', '周二', '周三', '周四', '周五', '周六', '周日'];
+    final startP = run.isNotEmpty ? run.first.period : slot.period;
+    final endP = run.isNotEmpty ? run.last.period : slot.period;
+    final count = (endP - startP + 1).clamp(1, 13 - startP);
+    final membersLabel = friendNames.isEmpty
+        ? '同门'
+        : (friendNames.length <= 2
+            ? friendNames.join('、')
+            : '${friendNames.take(2).join('、')}等${friendNames.length}人');
+    final title = '共同自习/讨论（$membersLabel）';
+    final course = GradCourse(
+      name: title,
+      classroom: '图书馆/研讨室',
+      teacher: membersLabel,
+      courseProperty: '共同日程',
+      dayOfWeek: slot.day,
+      beginSection: startP,
+      sectionCount: count,
+      weeks: [_week],
+      colorIndex: tt.courses.length % coursePalette.length,
+      manual: true,
+    );
+    tt.courses.add(course);
+    tt.updatedAt = DateTime.now().millisecondsSinceEpoch;
+    await store.upsertTimetable(
+      tt,
+      preserveOldManual: false,
+      historyAction: '发起共同自习',
+    );
+    final clockRange = run.isNotEmpty
+        ? '${GradFriendProtocol.formatClock(run.first.from)}–${GradFriendProtocol.formatClock(run.last.to)}'
+        : '${GradFriendProtocol.formatClock(slot.from)}–${GradFriendProtocol.formatClock(slot.to)}';
+    final invite =
+        '【约自习/讨论】第$_week周 ${dayNames[slot.day - 1]} 第$startP-$endP节（$clockRange），$membersLabel 全员空闲，一起约一下？';
+    await Clipboard.setData(ClipboardData(text: invite));
+    if (mounted) {
+      showHitToast(
+        context,
+        '已写入第$_week周课表，并复制邀请文案到剪贴板',
+        level: BannerLevel.success,
+      );
+    }
   }
 
   Future<void> _removeFriend(SavedFriendEntry entry) async {
@@ -587,16 +644,30 @@ class _FriendTimetablePageState extends State<FriendTimetablePage> {
                               style: AppTextStyle.footnote.of(context, emphasized: true).copyWith(color: hitGreen),
                             ),
                             const SizedBox(height: 10),
-                            SizedBox(
-                              width: double.infinity,
-                              child: OutlinedButton(
-                                onPressed: () => openInAppBrowser(
-                                  context,
-                                  '本部场地课表',
-                                  GradEasUrls.gcourseClassroomPage,
+                            Row(
+                              children: [
+                                Expanded(
+                                  child: FilledButton(
+                                    onPressed: () => _scheduleGroupStudy(
+                                      s,
+                                      run,
+                                      activeFriends.map((e) => e.nickname).toList(),
+                                    ),
+                                    child: const Text('发起自习并入课表'),
+                                  ),
                                 ),
-                                child: const Text('打开本部场地课表查空教室'),
-                              ),
+                                const SizedBox(width: 8),
+                                Expanded(
+                                  child: OutlinedButton(
+                                    onPressed: () => openInAppBrowser(
+                                      context,
+                                      '本部场地课表',
+                                      GradEasUrls.gcourseClassroomPage,
+                                    ),
+                                    child: const Text('查空教室'),
+                                  ),
+                                ),
+                              ],
                             ),
                           ] else ...[
                             if (s.busy.isNotEmpty)

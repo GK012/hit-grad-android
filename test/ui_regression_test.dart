@@ -3,9 +3,14 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:hit_grad_android/data/models.dart';
 import 'package:hit_grad_android/main.dart';
 import 'package:hit_grad_android/pages/about_page.dart';
+import 'package:hit_grad_android/pages/campus_contacts_page.dart';
 import 'package:hit_grad_android/pages/exam_task_page.dart';
+import 'package:hit_grad_android/pages/grade_page.dart';
 import 'package:hit_grad_android/pages/notice_portal_page.dart';
 import 'package:hit_grad_android/pages/privacy_policy_page.dart';
+import 'package:hit_grad_android/pages/rain_classroom_page.dart';
+import 'package:hit_grad_android/pages/research_hub_page.dart';
+import 'package:hit_grad_android/data/demo_data.dart';
 import 'package:hit_grad_android/services/storage.dart';
 import 'package:hit_grad_android/widgets/common.dart';
 
@@ -64,5 +69,36 @@ void main() {
     await tester.pumpAndSettle();
     expect(tester.takeException(), isNull);
     expect(find.text('通知与研究生常用入口'), findsOneWidget);
+
+    // Pop back and smoke-test v1.5.0 pages: GradePage, CampusContactsPage, RainClassroomPage, ResearchHubPage.
+    AppStore.instance.gradesCache = GradDemoData.createDemoGrades();
+    Navigator.of(navContext).pop();
+    await tester.pumpAndSettle();
+    pushHitPage<void>(navContext, const GradePage());
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+    expect(find.text('成绩与绩点'), findsOneWidget);
+    expect(find.text('分数段分布'), findsOneWidget);
+
+    Navigator.of(navContext).pop();
+    await tester.pumpAndSettle();
+    pushHitPage<void>(navContext, const CampusContactsPage());
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+    expect(find.text('校内办事查'), findsOneWidget);
+
+    Navigator.of(navContext).pop();
+    await tester.pumpAndSettle();
+    pushHitPage<void>(navContext, const RainClassroomPage());
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+    expect(find.text('长江雨课堂作业'), findsOneWidget);
+
+    Navigator.of(navContext).pop();
+    await tester.pumpAndSettle();
+    pushHitPage<void>(navContext, const ResearchHubPage());
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+    expect(find.text('硕博培养与科研台账'), findsOneWidget);
   });
 }

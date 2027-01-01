@@ -859,7 +859,7 @@ class ResearchHubHelper {
   static int recommendedTalkTarget(String track) => trackOption(track).talkTarget;
 
   static List<String> recommendedMarketSourceIds(GradProfileConfig profile) {
-    final ids = <String>['hitgs_tzgg', 'hitgs_cultivate', 'hitgs_degree', 'hitgs_award'];
+    final ids = <String>['hitgs_notice', 'hitgs_cultivate', 'hitgs_degree', 'hitgs_award'];
     if (isPhdOrSpecial(profile.track)) {
       ids.addAll(['hitgs_academic', 'off_hitcam', 'off_keyan']);
     }

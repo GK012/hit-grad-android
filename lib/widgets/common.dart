@@ -12,25 +12,28 @@ void showHitToast(BuildContext context, String message,
 
 Future<T?> pushHitPage<T>(BuildContext context, Widget page) {
   return Navigator.of(context).push<T>(
-    PageRouteBuilder<T>(
-      transitionDuration: const Duration(milliseconds: 260),
-      reverseTransitionDuration: const Duration(milliseconds: 200),
-      pageBuilder: (_, animation, secondaryAnimation) => page,
-      transitionsBuilder: (_, animation, secondaryAnimation, child) {
-        final curved = CurvedAnimation(parent: animation, curve: Curves.easeOutCubic);
-        return FadeTransition(
-          opacity: curved,
-          child: SlideTransition(
-            position: Tween<Offset>(
-              begin: const Offset(0.06, 0),
-              end: Offset.zero,
-            ).animate(curved),
-            child: child,
-          ),
-        );
-      },
-    ),
+    CardPageRoute<T>(builder: (_) => page),
   );
+}
+
+/// 安全的 Unicode 字符首字提取，避免 emoji / 代理对被截断导致崩溃。
+String firstGrapheme(String text, {String fallback = '研'}) {
+  final trimmed = text.trim();
+  if (trimmed.isEmpty) return fallback;
+  final it = trimmed.runes.iterator;
+  if (!it.moveNext()) return fallback;
+  return String.fromCharCode(it.current);
+}
+
+/// 在弹窗关闭动画结束后延迟释放 TextEditingController，避免 500ms 退场动画内崩溃。
+void disposeControllersAfterSheet(List<TextEditingController> controllers) {
+  Future<void>.delayed(const Duration(milliseconds: 650), () {
+    for (final c in controllers) {
+      try {
+        c.dispose();
+      } catch (_) {}
+    }
+  });
 }
 
 Future<bool> showHitConfirm(
@@ -91,9 +94,15 @@ PreferredSizeWidget hitAppBar(
         .copyWith(color: colorScheme.onSurface),
     actions: actions,
   );
+  final wrapped = glass ? TonalButtonTheme(glass: true, child: bar) : bar;
   return PreferredSize(
     preferredSize: const Size.fromHeight(pageToolbarHeight),
-    child: glass ? TonalButtonTheme(glass: true, child: bar) : bar,
+    child: FloatingHeader(
+      backgroundColor: SurfaceLevel.page.colorOf(colorScheme),
+      fadeStart: 0.55,
+      overhang: 10,
+      child: wrapped,
+    ),
   );
 }
 

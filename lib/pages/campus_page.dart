@@ -10,6 +10,7 @@ import '../services/storage.dart';
 import '../theme.dart';
 import '../widgets/article_detail_sheet.dart';
 import '../widgets/common.dart';
+import '../widgets/hit_segmented_control.dart';
 import 'market_settings_page.dart';
 import 'people_search_page.dart';
 
@@ -27,6 +28,7 @@ class _CampusPageState extends State<CampusPage> {
   int _activeChannel = 0;
   bool _searchingOfficial = false;
   bool _searchingAiAnswer = false;
+  int _searchGen = 0;
   OfficialSearchResult? _searchResult;
 
   String _noticeCategoryFilter = 'all';
@@ -156,7 +158,7 @@ class _CampusPageState extends State<CampusPage> {
       return;
     }
     _searchController.text = q;
-    if (_searchingOfficial) return;
+    final gen = ++_searchGen;
     final store = AppStore.instance;
     setState(() {
       _searchingOfficial = true;
@@ -165,30 +167,32 @@ class _CampusPageState extends State<CampusPage> {
     _setStatus('正在检索哈工大官方网站并自动读取候选正文...');
     try {
       final res = await PublicFeedFetcher.searchHitOfficial(q, store.marketItems, store.jobItems);
-      if (!mounted) return;
+      if (!mounted || gen != _searchGen) return;
       setState(() => _searchResult = res);
       _setStatus(res.statusNote);
       final config = store.marketConfig;
       final shouldRunAi =
           (forceAi || config.enableAiSearch) && config.hasAiReady() && res.citations.isNotEmpty;
       if (shouldRunAi) {
-        await _enhanceSearchAi(res);
+        await _enhanceSearchAi(res, expectedGen: gen);
       } else if (forceAi && !config.hasAiReady()) {
         if (mounted) {
           showHitToast(context, '已返回纯官方检索结果；如需 AI 自动读正文总结，请在设置中填写 API Key');
         }
       }
     } catch (e) {
+      if (!mounted || gen != _searchGen) return;
       final msg = e.toString();
       _setStatus('官方检索失败，请检查网络：$msg', true);
-      if (mounted) showHitToast(context, '官方检索失败，请检查网络', level: BannerLevel.error);
+      showHitToast(context, '官方检索失败，请检查网络', level: BannerLevel.error);
     } finally {
-      if (mounted) setState(() => _searchingOfficial = false);
+      if (mounted && gen == _searchGen) setState(() => _searchingOfficial = false);
     }
   }
 
-  Future<void> _enhanceSearchAi(OfficialSearchResult current) async {
+  Future<void> _enhanceSearchAi(OfficialSearchResult current, {int? expectedGen}) async {
     if (_searchingAiAnswer) return;
+    final gen = expectedGen ?? _searchGen;
     final store = AppStore.instance;
     final config = store.marketConfig;
     if (!config.hasAiReady()) {
@@ -200,19 +204,23 @@ class _CampusPageState extends State<CampusPage> {
     _setStatus('正在由 ${config.model} 研读官方正文并生成带引用结论...');
     try {
       final enriched = await MarketIntelService.answerOfficialQueryWithAi(current, config);
-      if (!mounted) return;
+      if (!mounted || gen != _searchGen) return;
       setState(() => _searchResult = enriched);
       _setStatus('已完成官方原文 AI 精准检索（基于 ${enriched.citations.length} 篇官网原文）');
     } catch (e) {
+      if (!mounted || gen != _searchGen) return;
       _setStatus(e is MarketServiceError ? e.message : 'AI 原文总结失败（下方仍保留纯官方检索结果）', true);
     } finally {
-      if (mounted) setState(() => _searchingAiAnswer = false);
+      if (mounted && gen == _searchGen) setState(() => _searchingAiAnswer = false);
     }
   }
 
   void _clearSearch() {
+    _searchGen++;
     _searchController.clear();
     setState(() {
+      _searchingOfficial = false;
+      _searchingAiAnswer = false;
       _searchResult = null;
       _statusTip = '';
     });
@@ -446,7 +454,12 @@ class _CampusPageState extends State<CampusPage> {
             ],
           ),
           body: ListView(
-            padding: EdgeInsets.fromLTRB(16, topInset + 4, 16, 132),
+            padding: EdgeInsets.fromLTRB(
+              16,
+              topInset + 4,
+              16,
+              NavigationDock.insetOf(context) + 24,
+            ),
             children: [
               Text(
                 '工大校内 · 官方直连',
@@ -472,9 +485,11 @@ class _CampusPageState extends State<CampusPage> {
                       controller: _searchController,
                       hintText: '搜全校官网：正心楼封楼 / 博士答辩 / 校招宣讲...',
                       onChanged: (v) {
-                        if (v.trim().isEmpty && _searchResult != null) {
-                          setState(() => _searchResult = null);
-                        }
+                        setState(() {
+                          if (v.trim().isEmpty && _searchResult != null) {
+                            _searchResult = null;
+                          }
+                        });
                       },
                       onSubmitted: (_) => _runOfficialSearch(),
                     ),
@@ -500,7 +515,7 @@ class _CampusPageState extends State<CampusPage> {
                           padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 5),
                           decoration: ShapeDecoration(
                             color: _searchController.text == preset
-                                ? colorScheme.primary
+                                ? hitPrimaryFill(context)
                                 : SurfaceLevel.block.colorOf(colorScheme),
                             shape: AppShape.all(999),
                           ),
@@ -508,7 +523,7 @@ class _CampusPageState extends State<CampusPage> {
                             preset,
                             style: AppTextStyle.caption1.of(context).copyWith(
                                   color: _searchController.text == preset
-                                      ? colorScheme.onPrimary
+                                      ? const Color(0xFFFFFFFF)
                                       : colorScheme.onSurfaceVariant,
                                 ),
                           ),
@@ -522,33 +537,19 @@ class _CampusPageState extends State<CampusPage> {
               const SizedBox(height: 10),
 
               if (_searchResult == null)
-                Container(
-                  padding: const EdgeInsets.all(3),
-                  decoration: ShapeDecoration(
-                    color: SurfaceLevel.block.colorOf(colorScheme),
-                    shape: AppShape.all(13),
-                  ),
-                  child: Row(
-                    children: [
-                      Expanded(
-                        child: _ChannelTab(
-                          label: '校内官方通知',
-                          count: notices.length,
-                          active: _activeChannel == 0,
-                          onTap: () => _switchChannel(0),
-                        ),
-                      ),
-                      const SizedBox(width: 4),
-                      Expanded(
-                        child: _ChannelTab(
-                          label: '就业查询',
-                          count: jobs.length,
-                          active: _activeChannel == 1,
-                          onTap: () => _switchChannel(1),
-                        ),
-                      ),
-                    ],
-                  ),
+                HitSegmentedControl<int>(
+                  value: _activeChannel,
+                  onChanged: _switchChannel,
+                  segments: [
+                    HitSegment(
+                      value: 0,
+                      label: notices.isNotEmpty ? '校内通知 (${notices.length})' : '校内官方通知',
+                    ),
+                    HitSegment(
+                      value: 1,
+                      label: jobs.isNotEmpty ? '就业查询 (${jobs.length})' : '就业查询',
+                    ),
+                  ],
                 ),
 
               if (_statusTip.isNotEmpty) ...[
@@ -1224,71 +1225,6 @@ Color _hexColor(String hex) {
   return Color(clean.length <= 6 ? (0xFF000000 | value) : value);
 }
 
-class _ChannelTab extends StatelessWidget {
-  const _ChannelTab({
-    required this.label,
-    required this.count,
-    required this.active,
-    required this.onTap,
-  });
-
-  final String label;
-  final int count;
-  final bool active;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    final colorScheme = context.colorScheme;
-    final dark = isDarkContext(context);
-    return GestureDetector(
-      onTap: onTap,
-      child: Container(
-        height: 36,
-        padding: const EdgeInsets.symmetric(horizontal: 8),
-        decoration: active
-            ? ShapeDecoration(
-                color: dark ? const Color(0xFF2A374C) : SurfaceLevel.card.colorOf(colorScheme),
-                shape: AppShape.all(10),
-                shadows: dark
-                    ? null
-                    : const [BoxShadow(color: Color(0x140F172A), blurRadius: 6, offset: Offset(0, 2))],
-              )
-            : null,
-        child: Row(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            Text(
-              label,
-              style: AppTextStyle.footnote
-                  .of(context, emphasized: active)
-                  .copyWith(color: active ? colorScheme.onSurface : colorScheme.onSurfaceVariant),
-            ),
-            if (count > 0) ...[
-              const SizedBox(width: 5),
-              Container(
-                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
-                decoration: ShapeDecoration(
-                  color: active
-                      ? hitPrimaryFill(context).withValues(alpha: 0.16)
-                      : colorScheme.outlineVariant.withValues(alpha: 0.25),
-                  shape: AppShape.all(999),
-                ),
-                child: Text(
-                  '$count',
-                  style: AppTextStyle.caption2.of(context, emphasized: true).copyWith(
-                        color: active ? hitPrimaryText(context) : colorScheme.onSurfaceVariant,
-                      ),
-                ),
-              ),
-            ],
-          ],
-        ),
-      ),
-    );
-  }
-}
-
 class _FilterChip extends StatelessWidget {
   const _FilterChip({
     required this.label,
@@ -1380,7 +1316,7 @@ class _CitationCard extends StatelessWidget {
               Container(
                 padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
                 decoration: ShapeDecoration(
-                  color: citation.itemType == 'job' ? hitGreen : colorScheme.primary,
+                  color: citation.itemType == 'job' ? hitGreen : hitPrimaryFill(context),
                   shape: AppShape.all(6),
                 ),
                 child: Text(
@@ -1582,22 +1518,21 @@ class _JobCard extends StatelessWidget {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              HitTag(label: kindLabel, color: kindColor),
+              Expanded(
+                child: Wrap(
+                  spacing: 6,
+                  runSpacing: 4,
+                  children: [
+                    HitTag(label: kindLabel, color: kindColor),
+                    if (job.isDefense) const HitTag(label: '国防重点', color: Color(0xFFB91C1C)),
+                    if (job.isCentralSoe) const HitTag(label: '央企', color: Color(0xFFB45309)),
+                    if (job.isFortune500) const HitTag(label: '世界500强', color: Color(0xFF7C3AED)),
+                  ],
+                ),
+              ),
               const SizedBox(width: 6),
-              if (job.isDefense) ...[
-                const HitTag(label: '国防重点', color: Color(0xFFB91C1C)),
-                const SizedBox(width: 4),
-              ],
-              if (job.isCentralSoe) ...[
-                const HitTag(label: '央企', color: Color(0xFFB45309)),
-                const SizedBox(width: 4),
-              ],
-              if (job.isFortune500) ...[
-                const HitTag(label: '世界500强', color: Color(0xFF7C3AED)),
-                const SizedBox(width: 4),
-              ],
-              const Spacer(),
               Text(
                 date,
                 style: AppTextStyle.caption1.of(context).copyWith(color: colorScheme.onSurfaceVariant),

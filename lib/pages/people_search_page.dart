@@ -10,6 +10,7 @@ import '../services/people_service.dart';
 import '../services/storage.dart';
 import '../theme.dart';
 import '../widgets/common.dart';
+import '../widgets/hit_segmented_control.dart';
 import 'market_settings_page.dart';
 import 'web_browser_page.dart';
 
@@ -28,6 +29,7 @@ class _PeopleSearchPageState extends State<PeopleSearchPage> {
   String _selectedTitle = '全部职称';
   bool _sortByBrowse = true;
   bool _searching = false;
+  int _searchGen = 0;
   String _error = '';
   List<HitPersonCard> _results = [];
 
@@ -61,7 +63,7 @@ class _PeopleSearchPageState extends State<PeopleSearchPage> {
   }
 
   Future<void> _runSearch() async {
-    if (_searching) return;
+    final gen = ++_searchGen;
     setState(() {
       _searching = true;
       _error = '';
@@ -75,11 +77,11 @@ class _PeopleSearchPageState extends State<PeopleSearchPage> {
         sortByBrowse: _sortByBrowse,
         demoMode: demo,
       );
-      if (mounted) setState(() => _results = list);
+      if (mounted && gen == _searchGen) setState(() => _results = list);
     } catch (e) {
-      if (mounted) setState(() => _error = e.toString());
+      if (mounted && gen == _searchGen) setState(() => _error = e.toString());
     } finally {
-      if (mounted) setState(() => _searching = false);
+      if (mounted && gen == _searchGen) setState(() => _searching = false);
     }
   }
 
@@ -177,7 +179,7 @@ class _PeopleSearchPageState extends State<PeopleSearchPage> {
         },
       ),
     );
-    filterCtrl.dispose();
+    disposeControllersAfterSheet([filterCtrl]);
   }
 
   Future<void> _openPersonDetailSheet(HitPersonCard card) async {
@@ -391,7 +393,7 @@ class _PeopleSearchPageState extends State<PeopleSearchPage> {
                           alignment: Alignment.center,
                           decoration: BoxDecoration(color: hitPrimaryFill(context), shape: BoxShape.circle),
                           child: Text(
-                            p.name.isNotEmpty ? p.name.substring(0, 1) : '师',
+                            firstGrapheme(p.name, fallback: '师'),
                             style: AppTextStyle.subheadline
                                 .of(context, emphasized: true)
                                 .copyWith(color: const Color(0xFFFFFFFF)),
@@ -586,7 +588,7 @@ class _PersonDetailSheetState extends State<_PersonDetailSheet> {
                     alignment: Alignment.center,
                     decoration: BoxDecoration(color: hitPrimaryFill(context), shape: BoxShape.circle),
                     child: Text(
-                      widget.card.name.isNotEmpty ? widget.card.name.substring(0, 1) : '师',
+                      firstGrapheme(widget.card.name, fallback: '师'),
                       style: AppTextStyle.title3
                           .of(context, emphasized: true)
                           .copyWith(color: const Color(0xFFFFFFFF)),
@@ -625,47 +627,22 @@ class _PersonDetailSheetState extends State<_PersonDetailSheet> {
               ),
             ),
 
-            // 2-Segment Control
+            // 2-Segment Liquid Glass Control
             Padding(
               padding: const EdgeInsets.symmetric(horizontal: 20),
-              child: Container(
-                padding: const EdgeInsets.all(3),
-                decoration: ShapeDecoration(
-                  color: SurfaceLevel.block.colorOf(cs),
-                  shape: AppShape.all(12),
-                ),
-                child: Row(
-                  children: [
-                    for (final seg in const [(0, '主页与 AI 总结'), (1, 'AI 背景·风评·动态')])
-                      Expanded(
-                        child: GestureDetector(
-                          onTap: () {
-                            HapticFeedback.selectionClick();
-                            setState(() => _subTab = seg.$1);
-                            if (seg.$1 == 1 && _webIntel == null && !_loadingWebIntel) {
-                              _runWebIntelRetrieval();
-                            }
-                          },
-                          child: Container(
-                            padding: const EdgeInsets.symmetric(vertical: 7),
-                            alignment: Alignment.center,
-                            decoration: _subTab == seg.$1
-                                ? ShapeDecoration(
-                                    color: SurfaceLevel.card.colorOf(cs),
-                                    shape: AppShape.all(9),
-                                  )
-                                : null,
-                            child: Text(
-                              seg.$2,
-                              style: AppTextStyle.caption1
-                                  .of(context, emphasized: _subTab == seg.$1)
-                                  .copyWith(color: _subTab == seg.$1 ? cs.onSurface : cs.onSurfaceVariant),
-                            ),
-                          ),
-                        ),
-                      ),
-                  ],
-                ),
+              child: HitSegmentedControl<int>(
+                value: _subTab,
+                onChanged: (v) {
+                  HapticFeedback.selectionClick();
+                  setState(() => _subTab = v);
+                  if (v == 1 && _webIntel == null && !_loadingWebIntel) {
+                    _runWebIntelRetrieval();
+                  }
+                },
+                segments: const [
+                  HitSegment(value: 0, label: '主页与 AI 总结'),
+                  HitSegment(value: 1, label: 'AI 背景·风评·动态'),
+                ],
               ),
             ),
             const SizedBox(height: 10),

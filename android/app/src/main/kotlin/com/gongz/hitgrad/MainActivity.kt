@@ -78,6 +78,9 @@ class MainActivity : FlutterActivity() {
 
     private fun syncCalendar(eventsJson: String, timetableId: String, result: MethodChannel.Result) {
         if (!hasCalendarPermission()) {
+            pendingCalendarResult?.success(
+                mapOf("success" to false, "created" to 0, "message" to "日历权限请求已取消")
+            )
             pendingCalendarResult = result
             pendingEventsJson = eventsJson
             pendingTimetableId = timetableId
@@ -90,6 +93,7 @@ class MainActivity : FlutterActivity() {
                     4201
                 )
             } else {
+                pendingCalendarResult = null
                 result.success(mapOf("success" to false, "created" to 0, "message" to "未授予系统日历读写权限"))
             }
             return
@@ -149,15 +153,17 @@ class MainActivity : FlutterActivity() {
                 var created = 0
                 for (i in 0 until events.length()) {
                     val row = events.optJSONObject(i) ?: continue
-                    val title = row.optString("title", "课程")
-                    val startMs = row.optLong("startMs", 0L)
-                    val endMs = row.optLong("endMs", 0L)
+                    val title = row.optString("title", "日程")
+                    val startMs = if (row.has("startMs")) row.optLong("startMs", 0L) else row.optLong("startTime", 0L)
+                    val endMs = if (row.has("endMs")) row.optLong("endMs", 0L) else row.optLong("endTime", 0L)
                     if (startMs <= 0L || endMs <= startMs) continue
+                    val rawDesc = row.optString("description", "")
+                    val desc = if (rawDesc.contains(tag)) rawDesc else if (rawDesc.isNotEmpty()) "$rawDesc\n$tag" else tag
                     val values = ContentValues().apply {
                         put(CalendarContract.Events.DTSTART, startMs)
                         put(CalendarContract.Events.DTEND, endMs)
                         put(CalendarContract.Events.TITLE, title)
-                        put(CalendarContract.Events.DESCRIPTION, row.optString("description", ""))
+                        put(CalendarContract.Events.DESCRIPTION, desc)
                         put(CalendarContract.Events.EVENT_LOCATION, row.optString("location", ""))
                         put(CalendarContract.Events.CALENDAR_ID, calendarId)
                         put(CalendarContract.Events.EVENT_TIMEZONE, TimeZone.getDefault().id)
@@ -189,10 +195,10 @@ class MainActivity : FlutterActivity() {
                             mapOf(
                                 "success" to true,
                                 "created" to created,
-                                "message" to "已同步 $created 节课程到手机日历（课前 15 分钟提醒）"
+                                "message" to "已同步 $created 条日程到手机日历（提前提醒已配置）"
                             )
                         } else {
-                            mapOf("success" to false, "created" to 0, "message" to "没有可写入的课程日程")
+                            mapOf("success" to false, "created" to 0, "message" to "没有可写入的日程")
                         }
                     )
                 }
