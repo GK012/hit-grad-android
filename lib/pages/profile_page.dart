@@ -144,12 +144,14 @@ class _ProfilePageState extends State<ProfilePage> {
   Future<void> _logout() async {
     final store = AppStore.instance;
     final wasDemo = store.session?.demoMode == true;
-    await store.clearSession();
-    if (!wasDemo) {
+    if (wasDemo) {
+      await store.exitDemoModeCleanly();
+    } else {
+      await store.clearSession();
       await NativeBridge.clearAllCookies();
     }
     if (mounted) {
-      showHitToast(context, wasDemo ? '已退出本地示例模式' : '已退出当前研究生教务账号', level: BannerLevel.info);
+      showHitToast(context, wasDemo ? '已退出本地示例模式并清理示例数据' : '已退出当前研究生教务账号', level: BannerLevel.info);
     }
   }
 
@@ -843,6 +845,58 @@ class _ProfilePageState extends State<ProfilePage> {
                   ),
                 ),
 
+              if (Platform.isAndroid) ...[
+                const SectionHeader(title: '桌面小组件与实时提醒'),
+                HitCard(
+                  padding: const EdgeInsets.symmetric(vertical: 4),
+                  child: Column(
+                    children: [
+                      _ActionRow(
+                        title: '一键添加桌面小组件（4×2）',
+                        subtitle: '在手机桌面直接看下一节课、封楼预警、雨课堂 DDL 与校园卡余额',
+                        onTap: () async {
+                          HapticFeedback.selectionClick();
+                          store.syncWidgetAndLiveBoard();
+                          final ok = await NativeBridge.pinHomeWidget();
+                          if (context.mounted) {
+                            showHitToast(
+                              context,
+                              ok
+                                  ? '已发起桌面小组件添加请求，请在系统弹窗确认'
+                                  : '当前桌面不支持一键固定，请长按手机桌面空白处 → 添加小组件 → 工大研助手',
+                              level: ok ? BannerLevel.success : BannerLevel.info,
+                            );
+                          }
+                        },
+                      ),
+                      const HitDivider(indent: 14),
+                      _ActionRow(
+                        title: store.liveNotificationEnabled ? '通知栏实时课程看板（已开启）' : '通知栏实时课程看板（已关闭）',
+                        subtitle: '静音常驻展示当前/下一节课倒计时与临近 DDL，锁屏可见',
+                        onTap: () async {
+                          HapticFeedback.selectionClick();
+                          final next = !store.liveNotificationEnabled;
+                          final ok = await NativeBridge.setLiveNotification(next);
+                          if (ok || !next) {
+                            await store.setLiveNotificationEnabled(next && ok);
+                            store.syncWidgetAndLiveBoard();
+                          }
+                          if (context.mounted) {
+                            showHitToast(
+                              context,
+                              (next && ok)
+                                  ? '已开启通知栏实时课程/DDL 倒计时看板'
+                                  : (!next ? '已关闭通知栏实时看板' : '未授予通知权限，无法显示实时看板'),
+                              level: (next && !ok) ? BannerLevel.warning : BannerLevel.success,
+                            );
+                          }
+                        },
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+
               const SectionHeader(title: '合规与关于'),
               HitCard(
                 padding: const EdgeInsets.symmetric(vertical: 4),
@@ -856,7 +910,7 @@ class _ProfilePageState extends State<ProfilePage> {
                     const HitDivider(indent: 14),
                     _ActionRow(
                       title: '关于工大研助手',
-                      subtitle: 'v1.5.0 (${Platform.isIOS ? 'iOS' : 'Android'}) · 非官方声明、联系开发者与备案信息',
+                      subtitle: 'v2.0.0 (${Platform.isIOS ? 'iOS' : 'Android'}) · 非官方声明、联系开发者与备案信息',
                       onTap: () => pushHitPage<void>(context, const AboutPage()),
                     ),
                   ],

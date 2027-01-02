@@ -667,7 +667,7 @@ class GradAppearanceConfig {
     final nick = asString(j['nickname']).trim();
     cfg.nickname = nick.length > 24 ? nick.substring(0, 24) : nick;
     final cs = asString(j['colorStyle']).trim();
-    if (cs == 'tinted' || cs == 'soft' || cs == 'monochrome') cfg.colorStyle = cs;
+    if (cs == 'tinted' || cs == 'soft' || cs == 'monochrome' || cs == 'vivid') cfg.colorStyle = cs;
     return cfg;
   }
 }

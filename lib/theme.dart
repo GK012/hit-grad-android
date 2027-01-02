@@ -125,12 +125,14 @@ String _encodeThemeMode(ThemeMode mode) {
 ColorStyle _parseColorStyle(String raw) {
   if (raw == 'soft') return ColorStyle.soft;
   if (raw == 'monochrome') return ColorStyle.monochrome;
+  if (raw == 'vivid') return ColorStyle.vivid;
   return ColorStyle.tinted;
 }
 
 String _encodeColorStyle(ColorStyle style) {
   if (style == ColorStyle.soft) return 'soft';
   if (style == ColorStyle.monochrome) return 'monochrome';
+  if (style == ColorStyle.vivid) return 'vivid';
   return 'tinted';
 }
 

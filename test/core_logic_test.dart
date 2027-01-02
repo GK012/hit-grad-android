@@ -5,6 +5,7 @@ import 'package:hit_grad_android/data/demo_data.dart';
 import 'package:hit_grad_android/data/market_models.dart';
 import 'package:hit_grad_android/data/models.dart';
 import 'package:hit_grad_android/data/research_models.dart';
+import 'package:hit_grad_android/services/campus_link_engine.dart';
 import 'package:hit_grad_android/services/card_service.dart';
 import 'package:hit_grad_android/services/contacts_service.dart';
 import 'package:hit_grad_android/services/eas_config.dart';
@@ -574,6 +575,72 @@ void main() {
       expect(store.marketConfig.apiKey, isEmpty);
       expect(store.appearance.nickname, isEmpty);
       expect(store.timetableHistory, isEmpty);
+    });
+
+    test('v2.0 CampusLinkEngine building alerts, shuttle countdown, Spotlight, weekly report & Crossref author query', () async {
+      final nowMs = DateTime(2027, 1, 4, 8, 10).millisecondsSinceEpoch;
+      final course = GradCourse(name: '非线性振动', classroom: '正心212', weeks: [1, 2]);
+      final freshNotice = MarketIntelItem(
+        id: 'n1',
+        category: 'urgent',
+        title: '正心楼本周末封闭管理通知',
+        publishedAt: '2027-01-03',
+        sourceUrl: 'https://today.hit.edu.cn/article/1',
+      );
+      final alerts = CampusLinkEngine.matchBuildingAlerts([course], [freshNotice], nowMs);
+      expect(alerts.length, 1);
+      expect(alerts.first.buildingName, '正心楼');
+
+      final shuttles = CampusLinkEngine.computeShuttleStatuses(nowMs: nowMs, forceWeekend: false);
+      expect(shuttles.length, 4);
+      expect(shuttles.first.nextTime, '08:30');
+      expect(shuttles.first.minutesUntil, 20);
+
+      final tt = GradTimetable(name: '2026秋', courses: [course]);
+      final hits = CampusLinkEngine.spotlightSearch(
+        query: '正心',
+        timetable: tt,
+        notices: [freshNotice],
+        contactHits: const [],
+      );
+      expect(hits.any((h) => h.kind == 'course'), isTrue);
+      expect(hits.any((h) => h.kind == 'building' && h.title == '正心楼'), isTrue);
+      expect(hits.last.kind, 'people');
+
+      final profile = GradProfileConfig(track: 'master_academic', schoolAdvisor: '高会军');
+      final hub = ResearchHubHelper.createDemoHubState(track: 'master_academic');
+      final report = CampusLinkEngine.generateWeeklyMeetingReport(
+        profile: profile,
+        hub: hub,
+        tasks: const [],
+        nowMs: nowMs,
+      );
+      expect(report, contains('【科研与学习周报'));
+      expect(report, contains('校内导师：高会军'));
+
+      final widgetJson = CampusLinkEngine.buildWidgetSnapshotJson(
+        timetable: tt,
+        exams: const [],
+        tasks: const [],
+        rainReport: RainClassroomService.createDemoReport(),
+        hub: hub,
+        notices: [freshNotice],
+        cardSnap: null,
+        isDemo: false,
+        nowMs: nowMs,
+      );
+      expect(widgetJson, contains('"headline"'));
+      expect(widgetJson, contains('"ddls"'));
+
+      final card = HitPersonCard(name: '高会军', englishName: 'Huijun Gao', urlSlug: 'gaohuijun');
+      expect(HitPeopleService.resolveAcademicAuthorQuery(card, null), 'Huijun Gao');
+      final academic = await HitPeopleService.fetchAcademicProfile(card, demoMode: true);
+      expect(academic.matchedPaperCount, greaterThan(0));
+      expect(academic.yearlyCounts.length, 6);
+
+      // Verify ColorStyle.vivid persistence bug is fixed
+      final appCfg = GradAppearanceConfig.fromJson({'colorStyle': 'vivid'});
+      expect(appCfg.colorStyle, 'vivid');
     });
   });
 }

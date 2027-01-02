@@ -15,7 +15,9 @@ import 'market_settings_page.dart';
 import 'web_browser_page.dart';
 
 class PeopleSearchPage extends StatefulWidget {
-  const PeopleSearchPage({super.key});
+  const PeopleSearchPage({super.key, this.initialQuery = ''});
+
+  final String initialQuery;
 
   @override
   State<PeopleSearchPage> createState() => _PeopleSearchPageState();
@@ -36,13 +38,18 @@ class _PeopleSearchPageState extends State<PeopleSearchPage> {
   @override
   void initState() {
     super.initState();
-    final profile = AppStore.instance.profile;
-    if (profile.baseId == 'zhengzhou') {
-      _selectedDeptId = '700001';
-      _selectedDeptName = '郑州高等研究院';
-    } else if (profile.baseId == 'chongqing') {
-      _selectedDeptId = '700002';
-      _selectedDeptName = '重庆研究院';
+    final initQ = widget.initialQuery.trim();
+    if (initQ.isNotEmpty) {
+      _queryCtrl.text = initQ;
+    } else {
+      final profile = AppStore.instance.profile;
+      if (profile.baseId == 'zhengzhou') {
+        _selectedDeptId = '700001';
+        _selectedDeptName = '郑州高等研究院';
+      } else if (profile.baseId == 'chongqing') {
+        _selectedDeptId = '700002';
+        _selectedDeptName = '重庆研究院';
+      }
     }
     WidgetsBinding.instance.addPostFrameCallback((_) {
       _loadDepartments();
@@ -483,13 +490,15 @@ class _PersonDetailSheet extends StatefulWidget {
 }
 
 class _PersonDetailSheetState extends State<_PersonDetailSheet> {
-  int _subTab = 0; // 0=主页与 AI 总结, 1=AI 背景·风评·动态
+  int _subTab = 0; // 0=主页与总结, 1=学术画像(Crossref), 2=背景·风评·动态
   bool _loadingDetail = true;
   bool _runningAi = false;
+  bool _loadingAcademic = false;
   bool _loadingWebIntel = false;
   String _aiError = '';
   HitPersonDetail? _detail;
   HitPersonAiReport? _aiReport;
+  HitAcademicProfile? _academicProfile;
   HitPersonWebIntelReport? _webIntel;
 
   @override
@@ -541,11 +550,27 @@ class _PersonDetailSheetState extends State<_PersonDetailSheet> {
     }
   }
 
+  Future<void> _loadAcademicProfile() async {
+    if (_loadingAcademic) return;
+    setState(() => _loadingAcademic = true);
+    try {
+      final demo = AppStore.instance.session?.demoMode == true;
+      final prof = await HitPeopleService.fetchAcademicProfile(
+        widget.card,
+        detail: _detail,
+        demoMode: demo,
+      );
+      if (mounted) setState(() => _academicProfile = prof);
+    } finally {
+      if (mounted) setState(() => _loadingAcademic = false);
+    }
+  }
+
   Future<void> _runWebIntelRetrieval() async {
     final d = _detail;
     if (d == null || _loadingWebIntel) return;
     setState(() {
-      _subTab = 1;
+      _subTab = 2;
       _loadingWebIntel = true;
     });
     try {
@@ -627,7 +652,7 @@ class _PersonDetailSheetState extends State<_PersonDetailSheet> {
               ),
             ),
 
-            // 2-Segment Liquid Glass Control
+            // 3-Segment Liquid Glass Control：主页与总结 | 学术画像(Crossref) | 背景与动态
             Padding(
               padding: const EdgeInsets.symmetric(horizontal: 20),
               child: HitSegmentedControl<int>(
@@ -635,13 +660,16 @@ class _PersonDetailSheetState extends State<_PersonDetailSheet> {
                 onChanged: (v) {
                   HapticFeedback.selectionClick();
                   setState(() => _subTab = v);
-                  if (v == 1 && _webIntel == null && !_loadingWebIntel) {
+                  if (v == 1 && _academicProfile == null && !_loadingAcademic) {
+                    _loadAcademicProfile();
+                  } else if (v == 2 && _webIntel == null && !_loadingWebIntel) {
                     _runWebIntelRetrieval();
                   }
                 },
                 segments: const [
-                  HitSegment(value: 0, label: '主页与 AI 总结'),
-                  HitSegment(value: 1, label: 'AI 背景·风评·动态'),
+                  HitSegment(value: 0, label: '主页与总结'),
+                  HitSegment(value: 1, label: '学术画像'),
+                  HitSegment(value: 2, label: '背景与动态'),
                 ],
               ),
             ),
@@ -649,12 +677,23 @@ class _PersonDetailSheetState extends State<_PersonDetailSheet> {
 
             Expanded(
               child: _loadingDetail
-                  ? const Center(child: Text('正在抓取官方教师主页档案…'))
+                  ? const Center(
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          HitSpinner(size: 26),
+                          SizedBox(height: 10),
+                          Text('正在抓取官方教师主页档案…'),
+                        ],
+                      ),
+                    )
                   : ListView(
                       padding: const EdgeInsets.fromLTRB(20, 0, 20, 16),
                       children: _subTab == 0
                           ? _buildHomepageSubView(context, d!, aiReady)
-                          : _buildWebIntelSubView(context, d!),
+                          : (_subTab == 1
+                              ? _buildAcademicProfileSubView(context)
+                              : _buildWebIntelSubView(context, d!)),
                     ),
             ),
 
@@ -701,6 +740,234 @@ class _PersonDetailSheetState extends State<_PersonDetailSheet> {
         ),
       ),
     );
+  }
+
+  List<Widget> _buildAcademicProfileSubView(BuildContext context) {
+    final cs = context.colorScheme;
+    if (_loadingAcademic) {
+      return const [
+        Padding(
+          padding: EdgeInsets.symmetric(vertical: 42),
+          child: Column(
+            children: [
+              HitSpinner(size: 26),
+              SizedBox(height: 10),
+              Text('正在检索 Crossref 国际论文库（严格核验哈工大署名）…'),
+            ],
+          ),
+        ),
+      ];
+    }
+    final prof = _academicProfile;
+    if (prof == null) {
+      return [
+        HitCard(
+          padding: const EdgeInsets.all(16),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                '导师真实学术画像（免 API Key）',
+                style: AppTextStyle.subheadline.of(context, emphasized: true).copyWith(color: cs.onSurface),
+              ),
+              const SizedBox(height: 6),
+              Text(
+                '直连 Crossref 公开论文库并严格校验哈工大署名，一键查看近 6 年发文趋势、高频顶刊、核心合作团队与代表作 DOI。',
+                style: AppTextStyle.caption1.of(context).copyWith(color: cs.onSurfaceVariant, height: 1.5),
+              ),
+              const SizedBox(height: 12),
+              SizedBox(
+                width: double.infinity,
+                child: FilledButton(
+                  onPressed: _loadAcademicProfile,
+                  child: const Text('立即生成学术画像'),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ];
+    }
+
+    return [
+      Row(
+        children: [
+          Expanded(
+            child: HitCard(
+              padding: const EdgeInsets.all(12),
+              radius: 14,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    '${prof.matchedPaperCount}',
+                    style: AppTextStyle.title2.of(context, emphasized: true).copyWith(color: hitPrimaryText(context)),
+                  ),
+                  Text('核验哈工大论文', style: AppTextStyle.caption2.of(context).copyWith(color: cs.onSurfaceVariant)),
+                ],
+              ),
+            ),
+          ),
+          const SizedBox(width: 10),
+          Expanded(
+            child: HitCard(
+              padding: const EdgeInsets.all(12),
+              radius: 14,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    '${prof.totalCitations}',
+                    style: AppTextStyle.title2.of(context, emphasized: true).copyWith(color: hitGreen),
+                  ),
+                  Text('样本总被引', style: AppTextStyle.caption2.of(context).copyWith(color: cs.onSurfaceVariant)),
+                ],
+              ),
+            ),
+          ),
+        ],
+      ),
+      if (prof.statusNote.isNotEmpty) ...[
+        const SizedBox(height: 8),
+        Text(
+          prof.statusNote,
+          style: AppTextStyle.caption2.of(context).copyWith(color: cs.onSurfaceVariant),
+        ),
+      ],
+      if (prof.yearlyCounts.isNotEmpty && prof.matchedPaperCount > 0) ...[
+        const SizedBox(height: 10),
+        HitCard(
+          padding: const EdgeInsets.all(12),
+          radius: 14,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text('近 6 年发文趋势（样本）', style: AppTextStyle.caption1.of(context, emphasized: true)),
+              const SizedBox(height: 10),
+              SizedBox(
+                height: 82,
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.end,
+                  children: prof.yearlyCounts.map((yc) {
+                    final h = (yc.count * 12.0).clamp(4.0, 48.0);
+                    return Expanded(
+                      child: Column(
+                        mainAxisAlignment: MainAxisAlignment.end,
+                        children: [
+                          Text(
+                            '${yc.count}',
+                            style: AppTextStyle.caption2.of(context).copyWith(
+                                  color: yc.count > 0 ? hitPrimaryText(context) : cs.onSurfaceVariant,
+                                ),
+                          ),
+                          const SizedBox(height: 3),
+                          Container(
+                            width: 18,
+                            height: h,
+                            decoration: BoxDecoration(
+                              color: yc.count > 0 ? hitPrimaryFill(context) : cs.outlineVariant.withValues(alpha: 0.4),
+                              borderRadius: BorderRadius.circular(5),
+                            ),
+                          ),
+                          const SizedBox(height: 3),
+                          Text(
+                            '${yc.year}'.substring(2),
+                            style: AppTextStyle.caption2.of(context).copyWith(color: cs.onSurfaceVariant),
+                          ),
+                        ],
+                      ),
+                    );
+                  }).toList(),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ],
+      if (prof.topVenues.isNotEmpty) ...[
+        const SizedBox(height: 10),
+        HitCard(
+          padding: const EdgeInsets.all(12),
+          radius: 14,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text('高频发表期刊 / 会议', style: AppTextStyle.caption1.of(context, emphasized: true)),
+              const SizedBox(height: 6),
+              for (final v in prof.topVenues)
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 3),
+                  child: Text(
+                    '• $v',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: AppTextStyle.caption1.of(context).copyWith(color: cs.onSurfaceVariant),
+                  ),
+                ),
+            ],
+          ),
+        ),
+      ],
+      if (prof.coAuthors.isNotEmpty) ...[
+        const SizedBox(height: 10),
+        HitCard(
+          padding: const EdgeInsets.all(12),
+          radius: 14,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text('高频合作学者 / 团队成员', style: AppTextStyle.caption1.of(context, emphasized: true)),
+              const SizedBox(height: 8),
+              Wrap(
+                spacing: 6,
+                runSpacing: 6,
+                children: [
+                  for (final co in prof.coAuthors) HitTag(label: co, color: hitPrimaryText(context)),
+                ],
+              ),
+            ],
+          ),
+        ),
+      ],
+      if (prof.papers.isNotEmpty) ...[
+        const SizedBox(height: 12),
+        Text('最新与高引代表作（点击打开 DOI）', style: AppTextStyle.caption1.of(context, emphasized: true)),
+        const SizedBox(height: 8),
+        for (final p in prof.papers) ...[
+          GestureDetector(
+            onTap: p.doiUrl.isNotEmpty
+                ? () {
+                    Navigator.of(context).maybePop();
+                    if (widget.hostContext.mounted) {
+                      openInAppBrowser(widget.hostContext, p.title, p.doiUrl);
+                    }
+                  }
+                : null,
+            child: HitCard(
+              padding: const EdgeInsets.all(12),
+              radius: 13,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    p.title,
+                    maxLines: 3,
+                    overflow: TextOverflow.ellipsis,
+                    style: AppTextStyle.footnote.of(context, emphasized: true).copyWith(color: cs.onSurface),
+                  ),
+                  const SizedBox(height: 4),
+                  Text(
+                    [if (p.year > 0) '${p.year}', p.venue, '被引 ${p.citedBy}'].where((s) => s.isNotEmpty).join(' · '),
+                    style: AppTextStyle.caption2.of(context).copyWith(color: hitPrimaryText(context)),
+                  ),
+                ],
+              ),
+            ),
+          ),
+          const SizedBox(height: 8),
+        ],
+      ],
+    ];
   }
 
   List<Widget> _buildHomepageSubView(BuildContext context, HitPersonDetail d, bool aiReady) {

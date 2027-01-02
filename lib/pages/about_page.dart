@@ -14,7 +14,7 @@ import 'web_browser_page.dart';
 class AboutPage extends StatelessWidget {
   const AboutPage({super.key});
 
-  static String get _appVersion => '1.5.0 (${Platform.isIOS ? 'iOS' : 'Android'})';
+  static String get _appVersion => '2.0.0 (${Platform.isIOS ? 'iOS' : 'Android'})';
   static const _bundleName = 'com.gongz.hitgrad';
   static const _repoUrl = 'https://github.com/GK012/hit-grad-android';
   static const _contactEmail = '272921321+GK012@users.noreply.github.com';

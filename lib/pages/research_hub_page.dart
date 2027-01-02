@@ -6,6 +6,7 @@ import 'package:prism_ui/prism_ui.dart';
 import '../data/research_models.dart';
 import '../icons/app_glyphs.dart';
 import '../services/calendar_service.dart';
+import '../services/campus_link_engine.dart';
 import '../services/storage.dart';
 import '../theme.dart';
 import '../widgets/common.dart';
@@ -557,6 +558,89 @@ class _ResearchHubPageState extends State<ResearchHubPage> {
       rebCtrl,
       noteCtrl,
     ]);
+  }
+
+  Future<void> _showEditOutputSheet(ResearchOutputItem target) async {
+    var kind = target.kind;
+    final titleCtrl = TextEditingController(text: target.title);
+    final venueCtrl = TextEditingController(text: target.venue);
+    final rankCtrl = TextEditingController(text: target.rankTag);
+    final absCtrl = TextEditingController(text: target.abstractDdlYmd);
+    final fullCtrl = TextEditingController(text: target.fullDdlYmd);
+    final rebCtrl = TextEditingController(text: target.rebuttalDdlYmd);
+    final noteCtrl = TextEditingController(text: target.note);
+    await showSheet<void>(
+      context: context,
+      builder: (sheetCtx) => StatefulBuilder(
+        builder: (ctx, setModal) {
+          final cs = ctx.colorScheme;
+          return SafeArea(
+            top: false,
+            bottom: false,
+            child: SingleChildScrollView(
+              padding: EdgeInsets.fromLTRB(20, 10, 20, 24 + MediaQuery.viewInsetsOf(ctx).bottom),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const HitSheetGrabber(),
+                  const SizedBox(height: 12),
+                  Text('编辑成果与截稿节点', style: AppTextStyle.title3.of(ctx, emphasized: true).copyWith(color: cs.onSurface)),
+                  const SizedBox(height: 10),
+                  Wrap(
+                    spacing: 8,
+                    children: [
+                      for (final k in const [('paper', '论文'), ('patent', '专利'), ('report', '工程报告'), ('prototype', '样机')])
+                        GestureDetector(
+                          onTap: () => setModal(() => kind = k.$1),
+                          child: HitTag(label: k.$2, color: kind == k.$1 ? hitPrimaryText(ctx) : cs.onSurfaceVariant),
+                        ),
+                    ],
+                  ),
+                  const SizedBox(height: 10),
+                  HitTextField(controller: titleCtrl, hintText: '成果标题（必填）'),
+                  const SizedBox(height: 8),
+                  HitTextField(controller: venueCtrl, hintText: '目标期刊 / 会议 / 专利局'),
+                  const SizedBox(height: 8),
+                  HitTextField(controller: rankCtrl, hintText: '级别标签（如 SCI 一区 / CCF-A）'),
+                  const SizedBox(height: 8),
+                  HitTextField(controller: absCtrl, hintText: '摘要截稿 YYYY-MM-DD（选填）'),
+                  const SizedBox(height: 8),
+                  HitTextField(controller: fullCtrl, hintText: '正文截稿 YYYY-MM-DD（选填）'),
+                  const SizedBox(height: 8),
+                  HitTextField(controller: rebCtrl, hintText: 'Rebuttal / 返修截稿 YYYY-MM-DD（选填）'),
+                  const SizedBox(height: 8),
+                  HitTextField(controller: noteCtrl, hintText: '备注与修改要点', maxLines: 2),
+                  const SizedBox(height: 14),
+                  SizedBox(
+                    width: double.infinity,
+                    child: FilledButton(
+                      onPressed: () async {
+                        final t = titleCtrl.text.trim();
+                        if (t.isEmpty) return;
+                        target.kind = kind;
+                        target.title = t;
+                        target.venue = venueCtrl.text.trim();
+                        target.rankTag = rankCtrl.text.trim();
+                        target.abstractDdlYmd = absCtrl.text.trim();
+                        target.fullDdlYmd = fullCtrl.text.trim();
+                        target.rebuttalDdlYmd = rebCtrl.text.trim();
+                        target.note = noteCtrl.text.trim();
+                        await AppStore.instance.saveResearchHub(AppStore.instance.researchHub);
+                        if (ctx.mounted) Navigator.of(ctx).maybePop();
+                        if (mounted) showHitToast(context, '已保存成果修改', level: BannerLevel.success);
+                      },
+                      child: const Text('保存修改'),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          );
+        },
+      ),
+    );
+    disposeControllersAfterSheet([titleCtrl, venueCtrl, rankCtrl, absCtrl, fullCtrl, rebCtrl, noteCtrl]);
   }
 
   Future<void> _showPresetPickerSheet() async {
@@ -1325,9 +1409,12 @@ class _ResearchHubPageState extends State<ResearchHubPage> {
                     ],
                   ),
                   const SizedBox(height: 8),
-                  Text(
-                    out.title,
-                    style: AppTextStyle.footnote.of(context, emphasized: true).copyWith(color: cs.onSurface),
+                  GestureDetector(
+                    onTap: () => _showEditOutputSheet(out),
+                    child: Text(
+                      out.title,
+                      style: AppTextStyle.footnote.of(context, emphasized: true).copyWith(color: cs.onSurface),
+                    ),
                   ),
                   if (out.venue.isNotEmpty) ...[
                     const SizedBox(height: 3),
@@ -1384,7 +1471,23 @@ class _ResearchHubPageState extends State<ResearchHubPage> {
                         ),
                       const Spacer(),
                       GestureDetector(
+                        onTap: () => _showEditOutputSheet(out),
+                        child: Text(
+                          '编辑',
+                          style: AppTextStyle.caption1.of(context, emphasized: true).copyWith(color: hitPrimaryText(context)),
+                        ),
+                      ),
+                      const SizedBox(width: 14),
+                      GestureDetector(
                         onTap: () async {
+                          final ok = await showHitConfirm(
+                            context,
+                            title: '删除该成果条目',
+                            message: '确定要删除「${out.title}」吗？',
+                            confirmText: '删除',
+                            destructive: true,
+                          );
+                          if (!ok) return;
                           hub.outputs.removeAt(i);
                           await AppStore.instance.saveResearchHub(hub);
                         },
@@ -1440,6 +1543,23 @@ class _ResearchHubPageState extends State<ResearchHubPage> {
                   ),
                 ),
               ],
+            ),
+            const SizedBox(height: 8),
+            SizedBox(
+              width: double.infinity,
+              child: OutlinedButton(
+                onPressed: () {
+                  HapticFeedback.selectionClick();
+                  final report = CampusLinkEngine.generateWeeklyMeetingReport(
+                    profile: profile,
+                    hub: hub,
+                    tasks: AppStore.instance.tasks,
+                  );
+                  Clipboard.setData(ClipboardData(text: report));
+                  showHitToast(context, '已一键生成本周组会周报并复制到剪贴板！', level: BannerLevel.success);
+                },
+                child: const Text('✨ 一键生成周五组会周报（实验 · 论文 · 计划）'),
+              ),
             ),
           ],
         ),

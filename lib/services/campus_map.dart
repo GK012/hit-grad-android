@@ -154,4 +154,34 @@ class NativeBridge {
       return {'success': false, 'created': 0, 'message': '系统日历同步失败：$e'};
     }
   }
+
+  static Future<bool> syncWidgetSnapshot(String json) async {
+    if (!Platform.isAndroid) return false;
+    try {
+      final ok = await _channel.invokeMethod<bool>('syncWidgetSnapshot', {'json': json});
+      return ok == true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  static Future<bool> pinHomeWidget() async {
+    if (!Platform.isAndroid) return false;
+    try {
+      final ok = await _channel.invokeMethod<bool>('pinHomeWidget');
+      return ok == true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  static Future<bool> setLiveNotification(bool enabled) async {
+    if (!Platform.isAndroid) return false;
+    try {
+      final ok = await _channel.invokeMethod<bool>('setLiveNotification', {'enabled': enabled});
+      return ok == true;
+    } catch (_) {
+      return false;
+    }
+  }
 }

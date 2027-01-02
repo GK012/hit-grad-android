@@ -1,26 +1,154 @@
 package com.gongz.hitgrad
 
 import android.Manifest
+import android.appwidget.AppWidgetManager
+import android.content.ComponentName
 import android.content.ContentUris
 import android.content.ContentValues
+import android.content.Intent
 import android.content.pm.PackageManager
+import android.net.Uri
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.provider.CalendarContract
 import android.webkit.CookieManager
+import android.webkit.WebResourceRequest
+import android.webkit.WebView
+import android.webkit.WebViewClient
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
+import io.flutter.plugins.webviewflutter.WebViewFlutterAndroidExternalApi
 import org.json.JSONArray
 import java.util.TimeZone
 
 class MainActivity : FlutterActivity() {
     private val channelName = "hitgrad/native"
     private var pendingCalendarResult: MethodChannel.Result? = null
+    private var pendingNotifResult: MethodChannel.Result? = null
     private var pendingEventsJson: String = "[]"
     private var pendingTimetableId: String = ""
     private val mainHandler = Handler(Looper.getMainLooper())
+    private var lastExternalUri: String = ""
+    private var lastExternalMs: Long = 0L
+
+    private fun isNonHttpScheme(url: String): Boolean {
+        val t = url.trim()
+        if (t.isEmpty()) return false
+        val l = t.lowercase()
+        if (l.startsWith("http://") || l.startsWith("https://") ||
+            l.startsWith("about:") || l.startsWith("data:") ||
+            l.startsWith("blob:") || l.startsWith("javascript:")
+        ) return false
+        return Regex("^[a-zA-Z][a-zA-Z0-9+.-]*:").containsMatchIn(t)
+    }
+
+    /** 完整处理 Android 支付与系统外链：支持 intent:// 解析（含 browser_fallback_url）及 alipays://、weixin://、upwrp:// 等 */
+    private fun launchExternalUriInternal(rawUrl: String): Map<String, Any> {
+        val trimmed = rawUrl.trim()
+        val now = System.currentTimeMillis()
+        if (trimmed == lastExternalUri && now - lastExternalMs < 1500L) {
+            return mapOf("launched" to true, "fallbackUrl" to "")
+        }
+        lastExternalUri = trimmed
+        lastExternalMs = now
+
+        if (trimmed.lowercase().startsWith("intent://")) {
+            try {
+                val intent = Intent.parseUri(trimmed, Intent.URI_INTENT_SCHEME)
+                intent.addCategory(Intent.CATEGORY_BROWSABLE)
+                intent.component = null
+                intent.selector = null
+                intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                val fallback = intent.getStringExtra("browser_fallback_url") ?: ""
+                return try {
+                    startActivity(intent)
+                    mapOf("launched" to true, "fallbackUrl" to "")
+                } catch (_: Exception) {
+                    mapOf("launched" to false, "fallbackUrl" to fallback)
+                }
+            } catch (_: Exception) {
+                return mapOf("launched" to false, "fallbackUrl" to "")
+            }
+        }
+        return try {
+            val intent = Intent(Intent.ACTION_VIEW, Uri.parse(trimmed)).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            startActivity(intent)
+            mapOf("launched" to true, "fallbackUrl" to "")
+        } catch (_: Exception) {
+            mapOf("launched" to false, "fallbackUrl" to "")
+        }
+    }
+
+    /** 增强内置浏览器 WebView：主框架 + iframe 双拦截支付 Scheme，关闭多窗口丢 POST 问题并去掉 "; wv" UA */
+    private fun configurePaymentWebView(engine: FlutterEngine, webViewId: Long): Boolean {
+        return try {
+            val wv = WebViewFlutterAndroidExternalApi.getWebView(engine, webViewId) ?: return false
+            mainHandler.post {
+                try {
+                    wv.settings.setSupportMultipleWindows(false)
+                    val ua = wv.settings.userAgentString ?: ""
+                    if (ua.contains("; wv")) {
+                        wv.settings.userAgentString = ua.replace("; wv", "")
+                    }
+                    val delegate: WebViewClient? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                        wv.webViewClient
+                    } else null
+                    wv.webViewClient = object : WebViewClient() {
+                        override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
+                            val u = request?.url?.toString() ?: ""
+                            if (isNonHttpScheme(u)) {
+                                val r = launchExternalUriInternal(u)
+                                val fb = (r["fallbackUrl"] as? String) ?: ""
+                                if (r["launched"] != true && (fb.startsWith("http://") || fb.startsWith("https://"))) {
+                                    view?.loadUrl(fb)
+                                }
+                                return true
+                            }
+                            return delegate?.shouldOverrideUrlLoading(view, request) ?: false
+                        }
+
+                        @Suppress("DEPRECATION")
+                        override fun shouldOverrideUrlLoading(view: WebView?, url: String?): Boolean {
+                            val u = url ?: ""
+                            if (isNonHttpScheme(u)) {
+                                val r = launchExternalUriInternal(u)
+                                val fb = (r["fallbackUrl"] as? String) ?: ""
+                                if (r["launched"] != true && (fb.startsWith("http://") || fb.startsWith("https://"))) {
+                                    view?.loadUrl(fb)
+                                }
+                                return true
+                            }
+                            return delegate?.shouldOverrideUrlLoading(view, url) ?: false
+                        }
+
+                        override fun onPageStarted(view: WebView?, url: String?, favicon: android.graphics.Bitmap?) {
+                            delegate?.onPageStarted(view, url, favicon)
+                        }
+
+                        override fun onPageFinished(view: WebView?, url: String?) {
+                            delegate?.onPageFinished(view, url)
+                        }
+
+                        override fun onReceivedError(
+                            view: WebView?,
+                            request: WebResourceRequest?,
+                            error: android.webkit.WebResourceError?
+                        ) {
+                            delegate?.onReceivedError(view, request, error)
+                        }
+                    }
+                } catch (_: Exception) {
+                }
+            }
+            true
+        } catch (_: Exception) {
+            false
+        }
+    }
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
@@ -65,6 +193,52 @@ class MainActivity : FlutterActivity() {
                         val timetableId = call.argument<String>("timetableId") ?: ""
                         syncCalendar(events, timetableId, result)
                     }
+                    "openExternalUri" -> {
+                        val url = call.argument<String>("url") ?: ""
+                        result.success(launchExternalUriInternal(url))
+                    }
+                    "configurePaymentWebView" -> {
+                        val idNum = call.argument<Number>("webViewId")?.toLong() ?: -1L
+                        result.success(if (idNum >= 0) configurePaymentWebView(flutterEngine, idNum) else false)
+                    }
+                    "syncWidgetSnapshot" -> {
+                        val json = call.argument<String>("json") ?: "{}"
+                        WidgetSnapshotStore.saveSnapshot(this, json)
+                        WidgetSnapshotStore.refreshAllWidgets(this)
+                        LiveClassNotificationManager.update(this)
+                        result.success(true)
+                    }
+                    "pinHomeWidget" -> {
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                            val mgr = AppWidgetManager.getInstance(this)
+                            val provider = ComponentName(this, TodayCourseWidgetProvider::class.java)
+                            if (mgr.isRequestPinAppWidgetSupported) {
+                                mgr.requestPinAppWidget(provider, null, null)
+                                result.success(true)
+                            } else {
+                                result.success(false)
+                            }
+                        } else {
+                            result.success(false)
+                        }
+                    }
+                    "setLiveNotification" -> {
+                        val enabled = call.argument<Boolean>("enabled") ?: false
+                        if (!enabled) {
+                            WidgetSnapshotStore.setLiveEnabled(this, false)
+                            LiveClassNotificationManager.dismiss(this)
+                            result.success(true)
+                        } else if (Build.VERSION.SDK_INT >= 33 &&
+                            checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+                        ) {
+                            pendingNotifResult = result
+                            requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 4202)
+                        } else {
+                            WidgetSnapshotStore.setLiveEnabled(this, true)
+                            LiveClassNotificationManager.update(this)
+                            result.success(true)
+                        }
+                    }
                     else -> result.notImplemented()
                 }
             }
@@ -107,6 +281,15 @@ class MainActivity : FlutterActivity() {
         grantResults: IntArray
     ) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode == 4202) {
+            val res = pendingNotifResult ?: return
+            pendingNotifResult = null
+            val ok = grantResults.isNotEmpty() && grantResults.all { it == PackageManager.PERMISSION_GRANTED }
+            WidgetSnapshotStore.setLiveEnabled(this, ok)
+            if (ok) LiveClassNotificationManager.update(this) else LiveClassNotificationManager.dismiss(this)
+            res.success(ok)
+            return
+        }
         if (requestCode != 4201) return
         val result = pendingCalendarResult ?: return
         pendingCalendarResult = null

@@ -50,20 +50,25 @@ class _CampusPageState extends State<CampusPage> {
   @override
   void initState() {
     super.initState();
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      final store = AppStore.instance;
-      if (store.privacyAccepted &&
-          store.marketItems.isEmpty &&
-          !_autoFetchedNotices &&
-          store.session?.demoMode != true) {
-        _autoFetchedNotices = true;
-        _refreshNotices(silent: true);
-      }
-    });
+    AppStore.instance.addListener(_onStoreReady);
+    WidgetsBinding.instance.addPostFrameCallback((_) => _onStoreReady());
+  }
+
+  void _onStoreReady() {
+    if (!mounted) return;
+    final store = AppStore.instance;
+    if (store.privacyAccepted &&
+        store.marketItems.isEmpty &&
+        !_autoFetchedNotices &&
+        store.session?.demoMode != true) {
+      _autoFetchedNotices = true;
+      _refreshNotices(silent: true);
+    }
   }
 
   @override
   void dispose() {
+    AppStore.instance.removeListener(_onStoreReady);
     _searchController.dispose();
     _jobController.dispose();
     super.dispose();
@@ -103,7 +108,7 @@ class _CampusPageState extends State<CampusPage> {
       await store.saveMarketMeta(meta);
       _setStatus(
           '已更新 ${report.items.length} 条官方通知（${report.succeededSources.length} 个官网直连'
-          '${report.routineCount > 0 ? '，自动折叠例行水贴 ${report.routineCount} 条' : ''}）');
+          '${report.routineCount > 0 ? '，已自动折叠低优先例行通知 ${report.routineCount} 条' : ''}）');
       if (!silent && mounted) showHitToast(context, '已同步最新校内官方通知', level: BannerLevel.success);
     } catch (e) {
       _setStatus(e.toString(), true);

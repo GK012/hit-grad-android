@@ -114,6 +114,78 @@ Widget hitBackButton(BuildContext context) {
   );
 }
 
+/// 轻量原生旋转指示器（零外部依赖，适配亮/暗主题，供各页加载态统一使用）。
+class HitSpinner extends StatefulWidget {
+  const HitSpinner({super.key, this.size = 20, this.color, this.strokeWidth = 2.2});
+
+  final double size;
+  final Color? color;
+  final double strokeWidth;
+
+  @override
+  State<HitSpinner> createState() => _HitSpinnerState();
+}
+
+class _HitSpinnerState extends State<HitSpinner> with SingleTickerProviderStateMixin {
+  late final AnimationController _ctrl = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 900),
+  )..repeat();
+
+  @override
+  void dispose() {
+    _ctrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final c = widget.color ?? context.colorScheme.primary;
+    return SizedBox(
+      width: widget.size,
+      height: widget.size,
+      child: AnimatedBuilder(
+        animation: _ctrl,
+        builder: (_, __) => Transform.rotate(
+          angle: _ctrl.value * 6.2831853,
+          child: CustomPaint(
+            painter: _SpinnerArcPainter(color: c, strokeWidth: widget.strokeWidth),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _SpinnerArcPainter extends CustomPainter {
+  const _SpinnerArcPainter({required this.color, required this.strokeWidth});
+
+  final Color color;
+  final double strokeWidth;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final rect = Offset.zero & size;
+    final inset = strokeWidth / 2;
+    final arcRect = rect.deflate(inset);
+    final bgPaint = Paint()
+      ..color = color.withValues(alpha: 0.18)
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = strokeWidth;
+    final fgPaint = Paint()
+      ..color = color
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = strokeWidth
+      ..strokeCap = StrokeCap.round;
+    canvas.drawOval(arcRect, bgPaint);
+    canvas.drawArc(arcRect, -1.5707963, 4.1, false, fgPaint);
+  }
+
+  @override
+  bool shouldRepaint(_SpinnerArcPainter oldDelegate) =>
+      oldDelegate.color != color || oldDelegate.strokeWidth != strokeWidth;
+}
+
 class SectionHeader extends StatelessWidget {
   const SectionHeader({
     super.key,

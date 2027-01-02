@@ -24,6 +24,28 @@ class RainHomeworkItem {
   final String deadlineText;
   final bool submitted;
   final String url;
+
+  Map<String, dynamic> toJson() => {
+        'id': id,
+        'courseName': courseName,
+        'title': title,
+        'kind': kind,
+        'deadlineMs': deadlineMs,
+        'deadlineText': deadlineText,
+        'submitted': submitted,
+        'url': url,
+      };
+
+  factory RainHomeworkItem.fromJson(Map<String, dynamic> j) => RainHomeworkItem(
+        id: (j['id'] ?? '').toString(),
+        courseName: (j['courseName'] ?? '').toString(),
+        title: (j['title'] ?? '').toString(),
+        kind: (j['kind'] ?? 'homework').toString(),
+        deadlineMs: j['deadlineMs'] is num ? (j['deadlineMs'] as num).toInt() : 0,
+        deadlineText: (j['deadlineText'] ?? '').toString(),
+        submitted: j['submitted'] == true,
+        url: (j['url'] ?? '').toString(),
+      );
 }
 
 class RainSyncReport {
@@ -40,6 +62,27 @@ class RainSyncReport {
   final int syncedAt;
   final String accountId;
   final String note;
+
+  Map<String, dynamic> toJson() => {
+        'items': items.map((e) => e.toJson()).toList(),
+        'courseCount': courseCount,
+        'syncedAt': syncedAt,
+        'accountId': accountId,
+        'note': note,
+      };
+
+  factory RainSyncReport.fromJson(Map<String, dynamic> j) => RainSyncReport(
+        items: j['items'] is List
+            ? (j['items'] as List)
+                .whereType<Map>()
+                .map((m) => RainHomeworkItem.fromJson(Map<String, dynamic>.from(m)))
+                .toList()
+            : <RainHomeworkItem>[],
+        courseCount: j['courseCount'] is num ? (j['courseCount'] as num).toInt() : 0,
+        syncedAt: j['syncedAt'] is num ? (j['syncedAt'] as num).toInt() : 0,
+        accountId: (j['accountId'] ?? '').toString(),
+        note: (j['note'] ?? '').toString(),
+      );
 }
 
 class RainClassroomService {
@@ -92,26 +135,35 @@ class RainClassroomService {
     } catch (_) {}
 
     final limit = courses.length < 25 ? courses.length : 25;
-    for (var i = 0; i < limit; i++) {
-      final c = courses[i];
-      final cid = (c['classroom_id'] ?? '').toString().trim();
-      final skuId = (c['course_id'] ?? c['sku_id'] ?? '').toString().trim();
-      final courseName = (c['course_name'] ?? '课程').toString().trim();
-      if (cid.isEmpty || skuId.isEmpty) continue;
-      final referer = '$origin/v2/web/studentLog/$cid';
-      try {
-        final chapRoot = await _getJson(
-          '/mooc-api/v1/lms/learn/course/chapter?cid=${Uri.encodeComponent(cid)}&sku_id=${Uri.encodeComponent(skuId)}',
-          cleanCookie,
-          referer,
+    const batchSize = 5;
+    for (var start = 0; start < limit; start += batchSize) {
+      final end = (start + batchSize < limit) ? start + batchSize : limit;
+      final futures = <Future<List<RainHomeworkItem>>>[];
+      for (var i = start; i < end; i++) {
+        final c = courses[i];
+        final cid = (c['classroom_id'] ?? '').toString().trim();
+        final skuId = (c['course_id'] ?? c['sku_id'] ?? '').toString().trim();
+        final courseName = (c['course_name'] ?? '课程').toString().trim();
+        if (cid.isEmpty || skuId.isEmpty) continue;
+        final referer = '$origin/v2/web/studentLog/$cid';
+        futures.add(
+          _getJson(
+            '/mooc-api/v1/lms/learn/course/chapter?cid=${Uri.encodeComponent(cid)}&sku_id=${Uri.encodeComponent(skuId)}',
+            cleanCookie,
+            referer,
+          )
+              .then((chapRoot) => _extractLeaves(_unwrap(chapRoot), cid, courseName))
+              .catchError((_) => <RainHomeworkItem>[]),
         );
-        final chapData = _unwrap(chapRoot);
-        for (final it in _extractLeaves(chapData, cid, courseName)) {
+      }
+      final results = await Future.wait(futures);
+      for (final list in results) {
+        for (final it in list) {
           if (it.submitted) continue;
           if (it.deadlineMs > 0 && it.deadlineMs < cutoff) continue;
           dedup.putIfAbsent(it.id, () => it);
         }
-      } catch (_) {}
+      }
     }
 
     final items = dedup.values.toList()

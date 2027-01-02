@@ -9,8 +9,11 @@ import '../data/json_helpers.dart';
 import '../data/market_models.dart';
 import '../data/models.dart';
 import '../data/research_models.dart';
+import 'campus_link_engine.dart';
+import 'campus_map.dart';
 import 'card_service.dart';
 import 'friend_protocol.dart';
+import 'rain_classroom_service.dart';
 
 /// 本地持久化存储（单 JSON 文件），管理会话、课表、成绩、考试、待办、外观、培养画像、科研台账、校园卡账本、好友课表与校内通知缓存。
 class AppStore extends ChangeNotifier {
@@ -41,6 +44,8 @@ class AppStore extends ChangeNotifier {
   ResearchHubState researchHub = ResearchHubState.createDefault();
   CardSnapshot? cardSnapshot;
   List<SavedFriendEntry> friendEntries = [];
+  RainSyncReport? rainReport;
+  bool liveNotificationEnabled = false;
 
   GradTimetable? get activeTimetable {
     if (timetables.isEmpty) return null;
@@ -138,6 +143,10 @@ class AppStore extends ChangeNotifier {
             .whereType<SavedFriendEntry>()
             .toList();
       }
+      if (obj['rainReport'] is Map) {
+        rainReport = RainSyncReport.fromJson(asMap(obj['rainReport']));
+      }
+      liveNotificationEnabled = asBool(obj['liveNotificationEnabled']);
     } catch (_) {}
   }
 
@@ -161,10 +170,29 @@ class AppStore extends ChangeNotifier {
         'researchHub': researchHub.toJson(),
         'cardSnapshot': cardSnapshot?.toJson(),
         'friendEntries': friendEntries.map((e) => e.toJson()).toList(),
+        'rainReport': rainReport?.toJson(),
+        'liveNotificationEnabled': liveNotificationEnabled,
       };
+
+  void syncWidgetAndLiveBoard() {
+    try {
+      final snap = CampusLinkEngine.buildWidgetSnapshotJson(
+        timetable: activeTimetable,
+        exams: exams,
+        tasks: tasks,
+        rainReport: rainReport,
+        hub: researchHub,
+        notices: marketItems,
+        cardSnap: cardSnapshot,
+        isDemo: session?.demoMode == true,
+      );
+      NativeBridge.syncWidgetSnapshot(snap);
+    } catch (_) {}
+  }
 
   Future<void> _persist() {
     notifyListeners();
+    syncWidgetAndLiveBoard();
     final target = _file;
     if (target == null) return Future<void>.value();
     final payload = jsonEncode(_toJson());
@@ -442,6 +470,35 @@ class AppStore extends ChangeNotifier {
     await _persist();
   }
 
+  Future<void> saveRainReport(RainSyncReport? report) async {
+    rainReport = report;
+    await _persist();
+  }
+
+  Future<void> setLiveNotificationEnabled(bool enabled) async {
+    liveNotificationEnabled = enabled;
+    await _persist();
+  }
+
+  /// 安全退出演示模式：清理合成的示例课表/成绩/待办/考试，不误删用户的真实记录。
+  Future<void> exitDemoModeCleanly() async {
+    if (session?.demoMode == true) {
+      session = null;
+    }
+    timetables = timetables.where((t) => !t.id.startsWith('demo_')).toList();
+    if (activeTimetableId.startsWith('demo_') || !timetables.any((t) => t.id == activeTimetableId)) {
+      activeTimetableId = timetables.isNotEmpty ? timetables.first.id : '';
+    }
+    if (gradesCache != null && gradesCache!.items.any((g) => g.courseCode.startsWith('DEMO'))) {
+      gradesCache = null;
+    }
+    tasks = tasks.where((t) => !t.id.startsWith('demo_')).toList();
+    exams = exams.where((e) => !e.id.startsWith('demo_')).toList();
+    if (cardSnapshot?.studentId == 'DEMO') cardSnapshot = null;
+    if (rainReport?.accountId == 'DEMO') rainReport = null;
+    await _persist();
+  }
+
   Future<void> clearAllLocalData() async {
     session = null;
     timetables = [];
@@ -462,6 +519,8 @@ class AppStore extends ChangeNotifier {
     researchHub = ResearchHubState.createDefault();
     cardSnapshot = null;
     friendEntries = [];
+    rainReport = null;
+    liveNotificationEnabled = false;
     await _persist();
   }
 }

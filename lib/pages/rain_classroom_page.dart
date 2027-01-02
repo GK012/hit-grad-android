@@ -3,6 +3,7 @@ import 'package:flutter/widgets.dart';
 import 'package:prism_ui/icons/icons.dart';
 import 'package:prism_ui/prism_ui.dart';
 import 'package:webview_flutter/webview_flutter.dart';
+import 'package:webview_flutter_android/webview_flutter_android.dart';
 
 import '../data/models.dart';
 import '../icons/app_glyphs.dart';
@@ -38,6 +39,10 @@ class _RainClassroomPageState extends State<RainClassroomPage> {
   }
 
   Future<void> _init() async {
+    final cached = AppStore.instance.rainReport;
+    if (cached != null && mounted) {
+      setState(() => _report = cached);
+    }
     final demo = AppStore.instance.session?.demoMode == true;
     if (demo) {
       await _sync();
@@ -57,8 +62,22 @@ class _RainClassroomPageState extends State<RainClassroomPage> {
         onProgress: (p) {
           if (mounted) setState(() => _webProgress = p);
         },
-      ))
-      ..loadRequest(Uri.parse(RainClassroomService.loginUrl));
+        onPageFinished: (_) async {
+          final ck = await NativeBridge.getCookies(RainClassroomService.origin);
+          if (RainClassroomService.hasValidSessionCookie(ck) && mounted && _showWebLogin && !_loading) {
+            await _sync(ck);
+          }
+        },
+      ));
+    final platform = ctrl.platform;
+    if (platform is AndroidWebViewController) {
+      platform.setUseWideViewPort(true);
+      final ckPlatform = WebViewCookieManager().platform;
+      if (ckPlatform is AndroidWebViewCookieManager) {
+        ckPlatform.setAcceptThirdPartyCookies(platform, true);
+      }
+    }
+    ctrl.loadRequest(Uri.parse(RainClassroomService.loginUrl));
     setState(() {
       _webCtrl = ctrl;
       _showWebLogin = true;
@@ -77,6 +96,7 @@ class _RainClassroomPageState extends State<RainClassroomPage> {
       final cookie = explicitCookie ??
           (demo ? '' : await NativeBridge.getCookies(RainClassroomService.origin));
       final rep = await RainClassroomService.fetchTasks(cookie, demoMode: demo);
+      await AppStore.instance.saveRainReport(rep);
       if (!mounted) return;
       setState(() {
         _report = rep;

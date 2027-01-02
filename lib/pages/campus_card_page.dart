@@ -6,6 +6,7 @@ import 'package:prism_ui/icons/icons.dart';
 import 'package:prism_ui/prism_ui.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'package:webview_flutter/webview_flutter.dart';
+import 'package:webview_flutter_android/webview_flutter_android.dart';
 
 import '../icons/app_glyphs.dart';
 import '../services/card_service.dart';
@@ -30,6 +31,9 @@ class _CampusCardPageState extends State<CampusCardPage> with WidgetsBindingObse
   bool _loadingSpending = false;
   String _spendingError = '';
   bool _pendingRechargeRefresh = false;
+  bool _bgRefreshing = false;
+  bool _bgLoginNeeded = false;
+  int _portalProgress = 0;
 
   CardSnapshot? _snapshot;
   int _selectedDay = 6;
@@ -107,37 +111,92 @@ class _CampusCardPageState extends State<CampusCardPage> with WidgetsBindingObse
       ..setJavaScriptMode(JavaScriptMode.unrestricted)
       ..setNavigationDelegate(
         NavigationDelegate(
+          onProgress: (p) {
+            if (mounted && _phase == 'portal') setState(() => _portalProgress = p);
+          },
           onNavigationRequest: (req) {
             if (req.url.startsWith('http://') || req.url.startsWith('https://')) {
               return NavigationDecision.navigate;
             }
             return NavigationDecision.prevent;
           },
+          onPageStarted: (url) {
+            if (url.startsWith('https://ids.hit.edu.cn/')) {
+              _openedDetail = false;
+              if (_bgRefreshing && mounted) {
+                setState(() {
+                  _bgRefreshing = false;
+                  _bgLoginNeeded = true;
+                });
+              }
+            }
+          },
           onPageFinished: (url) => _onPortalPageFinished(url),
+          onWebResourceError: (err) {
+            if (err.isForMainFrame == true && mounted) {
+              if (_bgRefreshing) {
+                setState(() => _bgRefreshing = false);
+              } else if (_phase == 'portal') {
+                setState(() {
+                  _phase = 'failed';
+                  _errorMsg = '门户页面加载受阻（${err.description}），请检查网络后重试';
+                });
+              }
+            }
+          },
         ),
       );
+    final platform = ctrl.platform;
+    if (platform is AndroidWebViewController) {
+      platform.setUseWideViewPort(true);
+      platform.setMixedContentMode(MixedContentMode.alwaysAllow);
+      final cookiePlatform = WebViewCookieManager().platform;
+      if (cookiePlatform is AndroidWebViewCookieManager) {
+        cookiePlatform.setAcceptThirdPartyCookies(platform, true);
+      }
+    }
     _webController = ctrl;
+    final hasCache = _snapshot != null && !clearCookies;
     if (mounted) {
-      setState(() => _phase = 'portal');
+      setState(() {
+        _bgLoginNeeded = false;
+        _portalProgress = 0;
+        if (hasCache) {
+          _phase = 'ready';
+          _bgRefreshing = true;
+        } else {
+          _phase = 'portal';
+          _bgRefreshing = false;
+        }
+      });
     }
     await ctrl.loadRequest(Uri.parse(benbuPortalHome));
   }
 
   Future<void> _onPortalPageFinished(String url) async {
     if (!mounted) return;
+    if (url.startsWith('https://ids.hit.edu.cn/')) {
+      if (_bgRefreshing) {
+        setState(() {
+          _bgRefreshing = false;
+          _bgLoginNeeded = true;
+        });
+      }
+      return;
+    }
     if (isBenbuHome(url)) {
       setState(() => _showReadBtn = true);
       if (!_openedDetail) {
         _openedDetail = true;
-        await Future<void>.delayed(const Duration(milliseconds: 900));
-        if (mounted && _webController != null && _phase == 'portal') {
+        await Future<void>.delayed(const Duration(milliseconds: 800));
+        if (mounted && _webController != null && (_phase == 'portal' || _bgRefreshing)) {
           await _webController!.loadRequest(Uri.parse(benbuCardUrl));
         }
       }
     } else if (isBenbuCardPage(url)) {
       setState(() => _showReadBtn = true);
       await Future<void>.delayed(const Duration(milliseconds: 300));
-      if (mounted && _phase == 'portal') {
+      if (mounted && (_phase == 'portal' || _bgRefreshing)) {
         await _readBenbuBalance(auto: true);
       }
     }
@@ -171,6 +230,8 @@ class _CampusCardPageState extends State<CampusCardPage> with WidgetsBindingObse
           setState(() {
             _snapshot = snap;
             _phase = 'ready';
+            _bgRefreshing = false;
+            _bgLoginNeeded = false;
             _errorMsg = '';
           });
           HapticFeedback.lightImpact();
@@ -258,6 +319,10 @@ class _CampusCardPageState extends State<CampusCardPage> with WidgetsBindingObse
 
   Future<void> _showRechargeSheet() async {
     HapticFeedback.selectionClick();
+    if (AppStore.instance.session?.demoMode == true) {
+      showHitToast(context, '本地示例模式下不连接校内服务大厅，请登录正式账号后使用', level: BannerLevel.warning);
+      return;
+    }
     await showSheet<void>(
       context: context,
       builder: (sheetCtx) {
@@ -291,7 +356,7 @@ class _CampusCardPageState extends State<CampusCardPage> with WidgetsBindingObse
                 ),
                 const SizedBox(height: 6),
                 Text(
-                  '为保障资金安全与应用商店合规，本应用不经手任何资金、不唤起第三方支付深链，仅直达哈工大官方校园卡服务大厅（xyk.hit.edu.cn）。',
+                  '直达哈工大校园卡官方服务大厅（xyk.hit.edu.cn），应用内已支持自动唤起支付宝/微信客户端付款，充值完成返回本页自动刷新余额。',
                   style: AppTextStyle.caption1.of(sheetCtx).copyWith(color: cs.onSurfaceVariant, height: 1.5),
                 ),
                 const SizedBox(height: 14),
@@ -309,19 +374,17 @@ class _CampusCardPageState extends State<CampusCardPage> with WidgetsBindingObse
                             _initCard(clearCookies: false);
                           }
                         },
-                        child: const Text('应用内免登打开'),
+                        child: const Text('应用内充值（唤起支付宝）'),
                       ),
                     ),
                     const SizedBox(width: 10),
-                    Expanded(
-                      child: OutlinedButton(
-                        onPressed: () {
-                          Navigator.of(sheetCtx).maybePop();
-                          _pendingRechargeRefresh = true;
-                          launchUrl(Uri.parse(benbuOfficialRechargeHallUrl), mode: LaunchMode.externalApplication);
-                        },
-                        child: const Text('系统浏览器打开'),
-                      ),
+                    OutlinedButton(
+                      onPressed: () {
+                        Navigator.of(sheetCtx).maybePop();
+                        _pendingRechargeRefresh = true;
+                        launchUrl(Uri.parse(benbuOfficialRechargeHallUrl), mode: LaunchMode.externalApplication);
+                      },
+                      child: const Text('系统浏览器'),
                     ),
                   ],
                 ),
@@ -404,7 +467,16 @@ class _CampusCardPageState extends State<CampusCardPage> with WidgetsBindingObse
           else if (_phase == 'ready')
             IconButton(
               tooltip: '刷新校园卡数据',
-              onPressed: () => _initCard(clearCookies: false),
+              onPressed: () {
+                if (_bgLoginNeeded) {
+                  setState(() {
+                    _phase = 'portal';
+                    _bgLoginNeeded = false;
+                  });
+                } else {
+                  _initCard(clearCookies: false);
+                }
+              },
               icon: const GlyphIcon(AppGlyphs.refresh),
             ),
         ],
@@ -440,6 +512,11 @@ class _CampusCardPageState extends State<CampusCardPage> with WidgetsBindingObse
                             ),
                           ],
                         ),
+                      ),
+                    if (_portalProgress > 0 && _portalProgress < 100)
+                      LinearProgressIndicator(
+                        value: _portalProgress / 100,
+                        minHeight: 2,
                       ),
                     Expanded(child: WebViewWidget(controller: _webController!)),
                   ],
@@ -526,6 +603,59 @@ class _CampusCardPageState extends State<CampusCardPage> with WidgetsBindingObse
     return ListView(
       padding: EdgeInsets.fromLTRB(16, topInset + 4, 16, 60),
       children: [
+        if (_bgRefreshing) ...[
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 9),
+            decoration: BoxDecoration(
+              color: cs.primary.withValues(alpha: 0.10),
+              borderRadius: BorderRadius.circular(12),
+            ),
+            child: Row(
+              children: [
+                const SizedBox(
+                  width: 14,
+                  height: 14,
+                  child: HitSpinner(size: 14),
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    '正在后台静默同步最新校园卡余额与流水…',
+                    style: AppTextStyle.caption1.of(context).copyWith(color: hitPrimaryText(context)),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 10),
+        ] else if (_bgLoginNeeded) ...[
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+            decoration: BoxDecoration(
+              color: hitAmber.withValues(alpha: 0.12),
+              borderRadius: BorderRadius.circular(12),
+            ),
+            child: Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    '统一认证已过期，当前展示本地缓存',
+                    style: AppTextStyle.caption1.of(context).copyWith(color: hitAmber),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                FilledButton(
+                  onPressed: () => setState(() {
+                    _bgLoginNeeded = false;
+                    _phase = 'portal';
+                  }),
+                  child: const Text('去验证'),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 10),
+        ],
         // 1. Balance Hero Card
         HitCard(
           padding: const EdgeInsets.all(18),

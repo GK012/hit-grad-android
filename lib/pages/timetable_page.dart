@@ -551,7 +551,7 @@ class _TimetablePageState extends State<TimetablePage> {
               if (_showEveningJump)
                 Positioned(
                   right: 18,
-                  bottom: 102,
+                  bottom: NavigationDock.insetOf(context) + 14,
                   child: GestureDetector(
                     onTap: () {
                       HapticFeedback.selectionClick();

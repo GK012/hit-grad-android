@@ -73,7 +73,7 @@ class _FriendTimetablePageState extends State<FriendTimetablePage> {
                     children: [
                       Expanded(
                         child: Text(
-                          '生成 HITA1 课表分享口令',
+                          '生成课表分享口令',
                           style: AppTextStyle.title3.of(ctx, emphasized: true).copyWith(color: cs.onSurface),
                         ),
                       ),

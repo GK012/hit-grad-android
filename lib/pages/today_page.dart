@@ -8,6 +8,7 @@ import 'package:prism_ui/prism_ui.dart';
 import '../data/models.dart';
 import '../data/research_models.dart';
 import '../icons/app_glyphs.dart';
+import '../services/campus_link_engine.dart';
 import '../services/campus_map.dart';
 import '../services/storage.dart';
 import '../services/time_utils.dart';
@@ -15,11 +16,14 @@ import '../services/weather_service.dart';
 import '../theme.dart';
 import '../widgets/common.dart';
 import '../widgets/course_sheet.dart';
+import '../widgets/v2_sheets.dart';
 import 'campus_card_page.dart';
 import 'exam_task_page.dart';
 import 'import_timetable_page.dart';
 import 'login_page.dart';
+import 'rain_classroom_page.dart';
 import 'research_hub_page.dart';
+import 'web_browser_page.dart';
 
 class TodayPage extends StatefulWidget {
   const TodayPage({super.key, required this.onOpenTab});
@@ -111,9 +115,35 @@ class _TodayPageState extends State<TodayPage> {
             : null;
         final cardSnap = store.cardSnapshot;
         final doneMs = hub.milestones.where((m) => m.status == 'done').length;
+        final alerts = CampusLinkEngine.matchBuildingAlerts(
+          slots.isNotEmpty ? slots.map((s) => s.course).toList() : (tt?.courses ?? const []),
+          store.marketItems,
+          nowMs,
+        );
+        final unifiedDdls = CampusLinkEngine.collectUnifiedDeadlines(
+          exams: store.exams,
+          tasks: store.tasks,
+          rainReport: store.rainReport,
+          hub: hub,
+          nowMs: nowMs,
+          windowDays: 30,
+        );
 
         return PrismScaffold(
-          bar: hitAppBar(context, title: '今日'),
+          bar: hitAppBar(
+            context,
+            title: '今日',
+            actions: [
+              IconButton(
+                tooltip: '全局速搜',
+                onPressed: () {
+                  HapticFeedback.selectionClick();
+                  showSpotlightSearchSheet(context, onOpenTab: widget.onOpenTab);
+                },
+                icon: const GlyphIcon(AppGlyphs.search),
+              ),
+            ],
+          ),
           body: ListView(
             padding: EdgeInsets.fromLTRB(
               16,
@@ -180,7 +210,92 @@ class _TodayPageState extends State<TodayPage> {
                 ),
               ),
 
-              // 顶部焦点卡：当前/下一节课程 OR 科研培养倒计时焦点 OR 空闲状态
+              // 示例模式清晰状态条
+              if (session?.demoMode == true) ...[
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 9),
+                  decoration: BoxDecoration(
+                    color: colorScheme.primary.withValues(alpha: 0.12),
+                    borderRadius: BorderRadius.circular(14),
+                  ),
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          '当前处于离线示例体验模式（模拟课表与数据）',
+                          style: AppTextStyle.caption1.of(context).copyWith(color: hitPrimaryText(context)),
+                        ),
+                      ),
+                      GestureDetector(
+                        onTap: () async {
+                          await store.exitDemoModeCleanly();
+                          if (context.mounted) {
+                            showHitToast(context, '已退出示例模式，本地示例数据已清理', level: BannerLevel.info);
+                          }
+                        },
+                        child: Text(
+                          '退出示例',
+                          style: AppTextStyle.caption1
+                              .of(context, emphasized: true)
+                              .copyWith(color: hitPrimaryText(context)),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 12),
+              ],
+
+              // 封楼 / 教学楼变动跨模块自动预警横幅
+              if (alerts.isNotEmpty) ...[
+                GestureDetector(
+                  onTap: () {
+                    final u = alerts.first.noticeUrl;
+                    if (u.startsWith('http://') || u.startsWith('https://')) {
+                      openInAppBrowser(context, alerts.first.noticeTitle, u);
+                    } else {
+                      widget.onOpenTab(2);
+                    }
+                  },
+                  child: Container(
+                    padding: const EdgeInsets.all(13),
+                    decoration: BoxDecoration(
+                      color: hitAmber.withValues(alpha: 0.14),
+                      borderRadius: BorderRadius.circular(16),
+                      border: Border.all(color: hitAmber.withValues(alpha: 0.5), width: 0.8),
+                    ),
+                    child: Row(
+                      children: [
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                '⚠️ 教学楼变动预警 · ${alerts.first.buildingName}',
+                                style: AppTextStyle.footnote
+                                    .of(context, emphasized: true)
+                                    .copyWith(color: hitAmber),
+                              ),
+                              const SizedBox(height: 2),
+                              Text(
+                                alerts.first.noticeTitle,
+                                maxLines: 2,
+                                overflow: TextOverflow.ellipsis,
+                                style: AppTextStyle.caption1.of(context).copyWith(color: colorScheme.onSurface),
+                              ),
+                            ],
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        Text('查看 ›', style: AppTextStyle.caption1.of(context, emphasized: true).copyWith(color: hitAmber)),
+                      ],
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 12),
+              ],
+
+              // 顶部焦点卡：当前/下一节课程 OR 科研培养倒计时焦点 OR 空闲状态（无课表时不展示重复空态卡）
               if (hero != null)
                 _HeroCourseCard(
                   slot: hero,
@@ -200,13 +315,97 @@ class _TodayPageState extends State<TodayPage> {
                   summary: researchHero,
                   onTap: () => pushHitPage<void>(context, ResearchHubPage(initialTab: researchHero.targetTab)),
                 )
-              else
+              else if (tt != null)
                 _IdleHeroCard(
                   allDone: slots.isNotEmpty,
                   nowMs: nowMs,
                   forecast: forecast,
                 ),
-              const SizedBox(height: 14),
+              if (hero != null || researchHero != null || tt != null) const SizedBox(height: 14),
+
+              // 统一动态 DDL 雷达（自动聚合：考试 + 雨课堂作业 + 科研截稿/里程碑 + 带日期待办）
+              if (unifiedDdls.isNotEmpty) ...[
+                SectionHeader(
+                  title: '近期 DDL 雷达',
+                  subtitle: '自动聚合考试 · 雨课堂 · 科研',
+                ),
+                HitCard(
+                  padding: EdgeInsets.zero,
+                  child: Column(
+                    children: [
+                      for (var i = 0; i < unifiedDdls.take(4).length; i++) ...[
+                        if (i > 0)
+                          Container(
+                            height: 0.5,
+                            color: colorScheme.outlineVariant.withValues(alpha: 0.45),
+                          ),
+                        Builder(builder: (_) {
+                          final ddl = unifiedDdls[i];
+                          final tint = ddl.urgent ? colorScheme.error : hitPrimaryText(context);
+                          return GestureDetector(
+                            onTap: () {
+                              HapticFeedback.selectionClick();
+                              if (ddl.source == 'rain') {
+                                pushHitPage<void>(context, const RainClassroomPage());
+                              } else if (ddl.source == 'output' || ddl.source == 'milestone') {
+                                pushHitPage<void>(
+                                  context,
+                                  ResearchHubPage(initialTab: ddl.source == 'output' ? 2 : 0),
+                                );
+                              } else if (ddl.source == 'exam') {
+                                pushHitPage<void>(context, const ExamTaskPage(initialSegment: 1));
+                              } else {
+                                pushHitPage<void>(context, const ExamTaskPage());
+                              }
+                            },
+                            child: Padding(
+                              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
+                              child: Row(
+                                children: [
+                                  HitTag(label: ddl.sourceBadge, color: tint),
+                                  const SizedBox(width: 10),
+                                  Expanded(
+                                    child: Column(
+                                      crossAxisAlignment: CrossAxisAlignment.start,
+                                      children: [
+                                        Text(
+                                          ddl.title,
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: AppTextStyle.footnote
+                                              .of(context, emphasized: true)
+                                              .copyWith(color: colorScheme.onSurface),
+                                        ),
+                                        if (ddl.subtitle.isNotEmpty || ddl.dueText.isNotEmpty) ...[
+                                          const SizedBox(height: 2),
+                                          Text(
+                                            [ddl.subtitle, ddl.dueText].where((s) => s.isNotEmpty).join(' · '),
+                                            maxLines: 1,
+                                            overflow: TextOverflow.ellipsis,
+                                            style: AppTextStyle.caption2
+                                                .of(context)
+                                                .copyWith(color: colorScheme.onSurfaceVariant),
+                                          ),
+                                        ],
+                                      ],
+                                    ),
+                                  ),
+                                  const SizedBox(width: 8),
+                                  Text(
+                                    ddl.daysLeft <= 0 ? '今天' : '${ddl.daysLeft}天',
+                                    style: AppTextStyle.caption1.of(context, emphasized: true).copyWith(color: tint),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          );
+                        }),
+                      ],
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 14),
+              ],
 
               // Bento 三宫格快捷磁贴（本部=校园卡，异地基地=科研台账；考试；待办）
               Row(
@@ -288,14 +487,31 @@ class _TodayPageState extends State<TodayPage> {
                             .copyWith(color: colorScheme.onSurfaceVariant),
                       ),
                       const SizedBox(height: 12),
-                      FilledButton(
-                        onPressed: () {
-                          final page = (session != null && session.isLoggedIn())
-                              ? const ImportTimetablePage()
-                              : const GradLoginPage();
-                          pushHitPage<void>(context, page);
-                        },
-                        child: Text(session != null && session.isLoggedIn() ? '去教务导入课表' : '登录教务导入课表'),
+                      Row(
+                        children: [
+                          Expanded(
+                            child: FilledButton(
+                              onPressed: () {
+                                final page = (session != null && session.isLoggedIn())
+                                    ? const ImportTimetablePage()
+                                    : const GradLoginPage();
+                                pushHitPage<void>(context, page);
+                              },
+                              child: Text(session != null && session.isLoggedIn() ? '去教务导入课表' : '登录教务导入课表'),
+                            ),
+                          ),
+                          const SizedBox(width: 10),
+                          OutlinedButton(
+                            onPressed: () async {
+                              await store.enableDemoMode();
+                              if (context.mounted) {
+                                showHitToast(context, '已载入本地示例课表，可完整体验全部功能', level: BannerLevel.success);
+                                widget.onOpenTab(1);
+                              }
+                            },
+                            child: const Text('体验示例'),
+                          ),
+                        ],
                       ),
                     ],
                   ),

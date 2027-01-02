@@ -51,3 +51,5 @@ app.*.map.json
 /dist/
 *.apk
 *.ipa
+
+/android/.kotlin/

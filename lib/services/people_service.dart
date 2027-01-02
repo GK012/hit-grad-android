@@ -100,6 +100,57 @@ class HitPersonDetail {
   int fetchedAtMs;
 }
 
+class HitAcademicPaper {
+  const HitAcademicPaper({
+    required this.title,
+    required this.venue,
+    required this.year,
+    required this.citedBy,
+    required this.doi,
+    required this.doiUrl,
+    required this.authors,
+  });
+
+  final String title;
+  final String venue;
+  final int year;
+  final int citedBy;
+  final String doi;
+  final String doiUrl;
+  final List<String> authors;
+}
+
+class HitAcademicYearCount {
+  const HitAcademicYearCount(this.year, this.count);
+  final int year;
+  final int count;
+}
+
+class HitAcademicProfile {
+  HitAcademicProfile({
+    this.queryName = '',
+    this.matchedPaperCount = 0,
+    this.totalCitations = 0,
+    List<HitAcademicYearCount>? yearlyCounts,
+    List<String>? topVenues,
+    List<String>? coAuthors,
+    List<HitAcademicPaper>? papers,
+    this.statusNote = '',
+  })  : yearlyCounts = yearlyCounts ?? <HitAcademicYearCount>[],
+        topVenues = topVenues ?? <String>[],
+        coAuthors = coAuthors ?? <String>[],
+        papers = papers ?? <HitAcademicPaper>[];
+
+  String queryName;
+  int matchedPaperCount;
+  int totalCitations;
+  List<HitAcademicYearCount> yearlyCounts;
+  List<String> topVenues;
+  List<String> coAuthors;
+  List<HitAcademicPaper> papers;
+  String statusNote;
+}
+
 class HitPersonAiReport {
   HitPersonAiReport({
     this.oneLineTag = '',
@@ -802,6 +853,196 @@ class HitPeopleService {
       .replaceAll('&#39;', "'")
       .replaceAll(RegExp(r'\s+'), ' ')
       .trim();
+
+  static String resolveAcademicAuthorQuery(HitPersonCard card, HitPersonDetail? detail) {
+    final en = card.englishName.replaceAll(RegExp(r'[^a-zA-Z\s-]'), ' ').replaceAll(RegExp(r'\s+'), ' ').trim();
+    if (en.length >= 3 && en.contains(' ')) return en;
+    final email = detail?.email ?? '';
+    final emailPrefix = email.contains('@') ? email.split('@').first.replaceAll(RegExp(r'[^a-zA-Z._-]'), '') : '';
+    final cleanEmail = emailPrefix.replaceAll(RegExp(r'[._-]+'), ' ').trim();
+    if (cleanEmail.length >= 4 && cleanEmail.contains(' ')) return cleanEmail;
+    if (en.length >= 3) return en;
+    final slug = card.urlSlug.replaceAll(RegExp(r'[^a-zA-Z_-]'), ' ').replaceAll(RegExp(r'[_-]+'), ' ').trim();
+    return slug.length >= 3 ? slug : '';
+  }
+
+  /// 基于 Crossref 官方免 Key 公开论文库检索哈工大署名论文，生成导师学术画像。
+  static Future<HitAcademicProfile> fetchAcademicProfile(
+    HitPersonCard card, {
+    HitPersonDetail? detail,
+    bool demoMode = false,
+  }) async {
+    if (demoMode) {
+      final curYear = DateTime.now().year;
+      final qName = card.englishName.isNotEmpty ? card.englishName : 'Zhiyuan Zhang';
+      return HitAcademicProfile(
+        queryName: qName,
+        matchedPaperCount: 12,
+        totalCitations: 326,
+        yearlyCounts: [
+          HitAcademicYearCount(curYear - 5, 1),
+          HitAcademicYearCount(curYear - 4, 2),
+          HitAcademicYearCount(curYear - 3, 2),
+          HitAcademicYearCount(curYear - 2, 3),
+          HitAcademicYearCount(curYear - 1, 3),
+          HitAcademicYearCount(curYear, 1),
+        ],
+        topVenues: const [
+          'IEEE Transactions on Industrial Electronics',
+          'IEEE/ASME Transactions on Mechatronics',
+          'Mechanical Systems and Signal Processing',
+        ],
+        coAuthors: const ['Minghao Li', 'Wei Chen', 'Yufeng Sun', 'Haoran Liu'],
+        papers: [
+          HitAcademicPaper(
+            title: 'High-Precision Robust Control for Intelligent Aerospace Actuators (本地示例)',
+            venue: 'IEEE Transactions on Industrial Electronics',
+            year: curYear - 1,
+            citedBy: 48,
+            doi: '10.1109/tie.demo.2026',
+            doiUrl: 'https://doi.org/',
+            authors: [qName, 'Minghao Li', 'Wei Chen'],
+          ),
+          HitAcademicPaper(
+            title: 'Digital Twin Modeling and Health Monitoring of Complex Structures (本地示例)',
+            venue: 'Mechanical Systems and Signal Processing',
+            year: curYear - 2,
+            citedBy: 64,
+            doi: '10.1016/j.ymssp.demo.2025',
+            doiUrl: 'https://doi.org/',
+            authors: ['Wei Chen', qName, 'Yufeng Sun'],
+          ),
+        ],
+        statusNote: '本地示例模式下的模拟学术画像（正式模式自动直连 Crossref 公开论文库）',
+      );
+    }
+
+    final authorQuery = resolveAcademicAuthorQuery(card, detail);
+    if (authorQuery.isEmpty) {
+      return HitAcademicProfile(
+        queryName: '',
+        statusNote: '该教师主页未标注英文拼写，暂无法自动匹配 Crossref 国际论文库',
+      );
+    }
+
+    try {
+      final uri = Uri.parse(
+        'https://api.crossref.org/works?query.author=${Uri.encodeQueryComponent(authorQuery)}'
+        '&query.affiliation=Harbin+Institute+of+Technology&rows=25'
+        '&select=DOI,title,published,container-title,author,is-referenced-by-count',
+      );
+      final resp = await http.get(uri, headers: const {
+        'User-Agent': 'HITGrad/2.0 (mailto:hitgrad@hitgrad.online)',
+        'Accept': 'application/json',
+      }).timeout(const Duration(seconds: 12));
+      if (resp.statusCode < 200 || resp.statusCode >= 300) {
+        return HitAcademicProfile(
+          queryName: authorQuery,
+          statusNote: 'Crossref 学术库请求失败（HTTP ${resp.statusCode}），请稍后重试',
+        );
+      }
+
+      final root = asMap(jsonDecode(utf8.decode(resp.bodyBytes)));
+      final msg = asMap(root['message']);
+      final items = msg['items'] is List ? msg['items'] as List : const [];
+      final tokens = authorQuery.toLowerCase().split(RegExp(r'\s+')).where((t) => t.length >= 2).toList();
+      final yearMap = <int, int>{};
+      final venueMap = <String, int>{};
+      final coAuthorMap = <String, int>{};
+      final papers = <HitAcademicPaper>[];
+      var totalCitations = 0;
+
+      for (final rawItem in items) {
+        final it = asMap(rawItem);
+        final authorsRaw = it['author'] is List ? it['author'] as List : const [];
+        var matchedAuthor = false;
+        final paperAuthors = <String>[];
+
+        for (final rawA in authorsRaw) {
+          final a = asMap(rawA);
+          final full = '${asString(a['given']).trim()} ${asString(a['family']).trim()}'.trim();
+          if (full.isNotEmpty) paperAuthors.add(full);
+          final lowerFull = full.toLowerCase();
+          final affs = a['affiliation'] is List ? a['affiliation'] as List : const [];
+          final affText = affs.map((x) => asString(asMap(x)['name'])).join(' ');
+          final isHit = RegExp(r'harbin\s+inst|\bhit\b', caseSensitive: false).hasMatch(affText);
+          final nameHit = tokens.length >= 2
+              ? tokens.every((tk) => lowerFull.contains(tk))
+              : (tokens.length == 1 && lowerFull.contains(tokens.first));
+          if (nameHit && isHit) matchedAuthor = true;
+        }
+        if (!matchedAuthor) continue;
+
+        final titles = it['title'] is List ? it['title'] as List : const [];
+        final title = titles.isNotEmpty
+            ? titles.first.toString().replaceAll(RegExp(r'<[^>]+>'), '').replaceAll(RegExp(r'\s+'), ' ').trim()
+            : '';
+        if (title.isEmpty) continue;
+        final venues = it['container-title'] is List ? it['container-title'] as List : const [];
+        final venue = venues.isNotEmpty ? venues.first.toString().trim() : '';
+        final doi = asString(it['DOI']).trim();
+        final cited = asInt(it['is-referenced-by-count']);
+        var year = 0;
+        final pub = asMap(it['published']);
+        final dp = pub['date-parts'];
+        if (dp is List && dp.isNotEmpty && dp.first is List && (dp.first as List).isNotEmpty) {
+          year = asInt((dp.first as List).first);
+        }
+
+        papers.add(
+          HitAcademicPaper(
+            title: title,
+            venue: venue,
+            year: year,
+            citedBy: cited,
+            doi: doi,
+            doiUrl: doi.isNotEmpty ? 'https://doi.org/$doi' : '',
+            authors: paperAuthors.take(6).toList(),
+          ),
+        );
+        totalCitations += cited;
+        if (year >= 2000) yearMap[year] = (yearMap[year] ?? 0) + 1;
+        if (venue.isNotEmpty) venueMap[venue] = (venueMap[venue] ?? 0) + 1;
+        for (final co in paperAuthors) {
+          final coLower = co.toLowerCase();
+          final isSelf = tokens.length >= 2 && tokens.every((tk) => coLower.contains(tk));
+          if (!isSelf && co.length >= 3) {
+            coAuthorMap[co] = (coAuthorMap[co] ?? 0) + 1;
+          }
+        }
+      }
+
+      papers.sort((a, b) => b.year != a.year ? b.year.compareTo(a.year) : b.citedBy.compareTo(a.citedBy));
+      final curYear = DateTime.now().year;
+      final yearly = [for (var y = curYear - 5; y <= curYear; y++) HitAcademicYearCount(y, yearMap[y] ?? 0)];
+      final topVenues = (venueMap.entries.toList()..sort((a, b) => b.value.compareTo(a.value)))
+          .take(5)
+          .map((e) => e.key)
+          .toList();
+      final coAuthors = (coAuthorMap.entries.toList()..sort((a, b) => b.value.compareTo(a.value)))
+          .take(6)
+          .map((e) => e.key)
+          .toList();
+
+      return HitAcademicProfile(
+        queryName: authorQuery,
+        matchedPaperCount: papers.length,
+        totalCitations: totalCitations,
+        yearlyCounts: yearly,
+        topVenues: topVenues,
+        coAuthors: coAuthors,
+        papers: papers.take(12).toList(),
+        statusNote: papers.isNotEmpty
+            ? 'Crossref 严格核验哈工大署名论文 ${papers.length} 篇（检索名：$authorQuery）'
+            : '暂未在 Crossref 匹配到「$authorQuery」的哈工大英文署名论文（可能以中文期刊或涉密项目为主）',
+      );
+    } catch (_) {
+      return HitAcademicProfile(
+        queryName: authorQuery,
+        statusNote: 'Crossref 学术库连接超时，请检查网络后重试',
+      );
+    }
+  }
 
   static List<HitPersonCard> _demoSearchPeople({String query = '', String deptId = ''}) {
     final all = [

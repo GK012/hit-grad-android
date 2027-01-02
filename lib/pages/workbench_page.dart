@@ -13,6 +13,7 @@ import '../services/weather_service.dart';
 import '../theme.dart';
 import '../widgets/common.dart';
 import '../widgets/import_export_sheet.dart';
+import '../widgets/v2_sheets.dart';
 import 'campus_card_page.dart';
 import 'campus_contacts_page.dart';
 import 'campus_library_page.dart';
@@ -153,7 +154,7 @@ class WorkbenchPage extends StatelessWidget {
                               Text(
                                 loggedIn
                                     ? '学号：${session.studentId.isNotEmpty ? session.studentId : '已连接'} · 哈尔滨工业大学（本部）'
-                                    : '支持统一认证 + VPN 自动桥接研究生课程系统',
+                                    : '使用哈工大统一身份认证一键同步课表与成绩',
                                 style: AppTextStyle.caption1
                                     .of(context)
                                     .copyWith(color: colorScheme.onSurfaceVariant),
@@ -174,11 +175,11 @@ class WorkbenchPage extends StatelessWidget {
                         runSpacing: 6,
                         children: [
                           if (demo)
-                            HitTag(label: '本地示例体验模式（离线合成数据）', color: hitPrimaryText(context))
+                            HitTag(label: '本地示例体验模式（离线模拟数据）', color: hitPrimaryText(context))
                           else ...[
-                            const HitTag(label: 'yjsgl: 已连接', color: hitGreen),
+                            const HitTag(label: '研究生系统已连接', color: hitGreen),
                             HitTag(
-                              label: session.hasGcourseSession() ? 'gcourse: 已打通' : 'gcourse: 导入时自动桥接',
+                              label: session.hasGcourseSession() ? '课表成绩通道已就绪' : '导课表时自动连接',
                               color: session.hasGcourseSession() ? hitGreen : hitAmber,
                             ),
                           ],
@@ -196,6 +197,90 @@ class WorkbenchPage extends StatelessWidget {
                     ],
                   ],
                 ),
+              ),
+              const SizedBox(height: 12),
+
+              // v2.0 快捷双卡：全局速搜 + 校车倒计时与空教室
+              Row(
+                children: [
+                  Expanded(
+                    child: GestureDetector(
+                      onTap: () {
+                        HapticFeedback.selectionClick();
+                        showSpotlightSearchSheet(context, onOpenTab: onOpenTab);
+                      },
+                      child: HitCard(
+                        padding: const EdgeInsets.all(13),
+                        child: Row(
+                          children: [
+                            GlyphIcon(AppGlyphs.search, size: 18, color: hitPrimaryText(context)),
+                            const SizedBox(width: 9),
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    '全局速搜',
+                                    style: AppTextStyle.footnote
+                                        .of(context, emphasized: true)
+                                        .copyWith(color: colorScheme.onSurface),
+                                  ),
+                                  Text(
+                                    '课程/通知/办事/导师',
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: AppTextStyle.caption2
+                                        .of(context)
+                                        .copyWith(color: colorScheme.onSurfaceVariant),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: GestureDetector(
+                      onTap: () {
+                        HapticFeedback.selectionClick();
+                        showShuttleAndRoomsSheet(context);
+                      },
+                      child: HitCard(
+                        padding: const EdgeInsets.all(13),
+                        child: Row(
+                          children: [
+                            const GlyphIcon(AppGlyphs.clock, size: 18, color: hitGreen),
+                            const SizedBox(width: 9),
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    '校车与空教室',
+                                    style: AppTextStyle.footnote
+                                        .of(context, emphasized: true)
+                                        .copyWith(color: colorScheme.onSurface),
+                                  ),
+                                  Text(
+                                    '一二校区倒计时',
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: AppTextStyle.caption2
+                                        .of(context)
+                                        .copyWith(color: colorScheme.onSurfaceVariant),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
               ),
               const SizedBox(height: 12),
 
