@@ -62,7 +62,7 @@ flutter build apk --release
 ```
 
 产物：
-- `build/app/outputs/flutter-apk/app-release.apk`（`v2.0.0+7`，同时产出 arm64-v8a 精简包与全架构通用包）。
+- `build/app/outputs/flutter-apk/app-release.apk`（`v2.0.0+20007`，同时产出 arm64-v8a 精简包与全架构通用包，支持从 1.4.1 / 1.5.0 正式版直接覆盖安装）。
 
 依赖：`http`、`html`、`path_provider`、`url_launcher`、`webview_flutter`、`prism_ui`（本地 path 包）。
 
